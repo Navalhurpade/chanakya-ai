@@ -7,7 +7,7 @@ export const chatChannels = {
   event: 'chat:event',
 } as const;
 
-export const chatModeSchema = z.literal('quick-assist');
+export const chatModeSchema = z.union([z.literal('quick-assist'), z.literal('agent')]);
 
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -26,10 +26,7 @@ export const sendMessageInputSchema = z
     messages: z.array(messageSchema).min(1).max(100),
   })
   .superRefine(({ messages }, context) => {
-    const totalCharacters = messages.reduce(
-      (total, message) => total + message.content.length,
-      0,
-    );
+    const totalCharacters = messages.reduce((total, message) => total + message.content.length, 0);
     if (totalCharacters > 1_000_000) {
       context.addIssue({
         code: 'custom',
@@ -88,10 +85,12 @@ export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
 export type ChatMode = z.infer<typeof chatModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type ChatPromptMessage = z.infer<typeof messageSchema>;
-export type ToolApprovalDecisionInput = z.infer<
-  typeof toolApprovalDecisionSchema
->;
-export type ToolApprovalRequest = Extract<
-  AgentEvent,
-  { type: 'tool-approval-requested' }
->;
+export type ToolApprovalDecisionInput = z.infer<typeof toolApprovalDecisionSchema>;
+export type ToolApprovalRequest = Extract<AgentEvent, { type: 'tool-approval-requested' }>;
+
+export const NODES = {
+  planner: 'planner',
+  quickAssist: 'quick-assist',
+  executor: 'executor',
+  summarizer: 'summarizer',
+};

@@ -1,20 +1,12 @@
 import type { StoredProvider } from '../shared/provider-contracts';
-import type {
-  AgentEvent,
-  SendMessageInput,
-  ToolApprovalRequest,
-} from '../shared/chat-contracts';
+import type { AgentEvent, SendMessageInput, ToolApprovalRequest } from '../shared/chat-contracts';
 import { generateResponse } from './engine';
-import type { ToolApprovalDecision, ToolRuntime } from './tools/runtime';
+import type { ToolApprovalDecision, ToolRuntime } from '../shared/tools-contracts';
 
 export type AgentService = {
   sendMessage(input: SendMessageInput): Promise<void>;
   cancelRun(runId: string): boolean;
-  decideToolApproval(
-    runId: string,
-    approvalId: string,
-    decision: ToolApprovalDecision,
-  ): boolean;
+  decideToolApproval(runId: string, approvalId: string, decision: ToolApprovalDecision): boolean;
   subscribe(listener: (event: AgentEvent) => void): () => void;
 };
 
@@ -32,9 +24,7 @@ type PendingApproval = {
 };
 
 const isTerminalEvent = (event: AgentEvent) =>
-  event.type === 'message-completed' ||
-  event.type === 'generation-cancelled' ||
-  event.type === 'error';
+  event.type === 'message-completed' || event.type === 'generation-cancelled' || event.type === 'error';
 
 export function createAgentService(
   loadProvider: ProviderLoader,
@@ -110,16 +100,12 @@ export function createAgentService(
         runId: input.runId,
         conversationId: input.conversationId,
         toolRuntime,
-        requestToolApproval: (request, context) =>
-          requestToolApproval(request, context.signal, input),
-        onTextDelta: (delta) =>
-          publish({ type: 'text-delta', ...eventBase, delta }),
+        requestToolApproval: (request, context) => requestToolApproval(request, context.signal, input),
+        onTextDelta: (delta) => publish({ type: 'text-delta', ...eventBase, delta }),
       });
 
       publish({
-        type: controller.signal.aborted
-          ? 'generation-cancelled'
-          : 'message-completed',
+        type: controller.signal.aborted ? 'generation-cancelled' : 'message-completed',
         ...eventBase,
       });
     } catch {
@@ -129,8 +115,7 @@ export function createAgentService(
           : {
               type: 'error',
               ...eventBase,
-              message:
-                'The provider request failed. Check the API key, model ID, and endpoint settings.',
+              message: 'The provider request failed. Check the API key, model ID, and endpoint settings.',
             },
       );
     } finally {

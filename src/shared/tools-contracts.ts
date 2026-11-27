@@ -15,10 +15,7 @@ export type ToolExecutionResult = {
 };
 
 export interface ToolRuntime {
-  execute(
-    invocation: ToolInvocation,
-    context: ToolExecutionContext,
-  ): Promise<ToolExecutionResult>;
+  execute(invocation: ToolInvocation, context: ToolExecutionContext): Promise<ToolExecutionResult>;
 }
 
 export type ToolApprovalDecision = 'approved' | 'denied';

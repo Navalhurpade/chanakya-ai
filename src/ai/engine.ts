@@ -1,32 +1,14 @@
-import {
-  registerTelemetry,
-  stepCountIs,
-  streamText,
-  type ModelMessage,
-} from 'ai';
-import type {
-  ChatMode,
-  ChatPromptMessage,
-  ToolApprovalRequest,
-} from '../shared/chat-contracts';
+import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
+import { NODES, type ChatMode, type ChatPromptMessage, type ToolApprovalRequest } from '../shared/chat-contracts';
 import type { StoredProvider } from '../shared/provider-contracts';
 import { getLanguageModel } from '../model-manager';
-import type {
-  ToolApprovalDecision,
-  ToolExecutionContext,
-  ToolRuntime,
-} from './tools/runtime';
+import type { ToolApprovalDecision, ToolExecutionContext, ToolRuntime } from '../shared/tools-contracts';
 import { runQuickAssist } from './modes/quick-asist/react.node';
 import { getToolsForNode } from './tools';
-import {
-  AIMessage,
-  HumanMessage,
-  type BaseMessage,
-} from '@langchain/core/messages';
+import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
-export const DUMMY_SYSTEM_MESSAGE =
-  'You are a helpful assistant. Answer clearly and concisely.';
+export const DUMMY_SYSTEM_MESSAGE = 'You are a helpful assistant. Answer clearly and concisely.';
 
 registerTelemetry(
   LangSmithTelemetry({
@@ -53,7 +35,7 @@ async function generateModelResponse(
   provider: StoredProvider,
   options: GenerateResponseOptions,
 ) {
-  const tools = getToolsForNode('chat', 'quick-assist', {
+  const tools = getToolsForNode('chat', NODES.quickAssist, {
     runtime: options.toolRuntime,
     runId: options.runId,
     conversationId: options.conversationId,
@@ -83,7 +65,7 @@ export async function generateResponse(
   options: GenerateResponseOptions,
 ) {
   switch (options.mode) {
-    case 'quick-assist':
+    case NODES.quickAssist:
       return runQuickAssist(messages, provider, options, generateModelResponse);
   }
 }

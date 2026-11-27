@@ -1,15 +1,11 @@
 import { tool, type ToolSet } from 'ai';
-import type { ChatMode } from '../../shared/chat-contracts';
-import type { ToolApprovalRequester, ToolRuntime } from './runtime';
-import {
-  createTerminalTool,
-  terminalToolInputSchema,
-  terminalToolOutputSchema,
-} from './terminal.tool';
+import { NODES, type ChatMode } from '../../shared/chat-contracts';
+import type { ToolApprovalRequester, ToolRuntime } from '../../shared/tools-contracts';
+import { createTerminalTool, terminalToolInputSchema, terminalToolOutputSchema } from './terminal.tool';
 import { addNumberTool } from './add.tool';
 
 type ToolScope = 'chat';
-type ToolNode = ChatMode;
+type ToolNode = (typeof NODES)[keyof typeof NODES];
 
 type ToolRegistryContext = {
   runtime: ToolRuntime;
@@ -28,21 +24,17 @@ type ToolDefinition = {
 const toolsRegistry = {
   addNumber: {
     scopes: ['chat'],
-    nodes: ['quick-assist'],
+    nodes: [NODES.quickAssist],
     create: () => addNumberTool,
   },
   terminal: {
     scopes: ['chat'],
-    nodes: ['quick-assist'],
+    nodes: [NODES.quickAssist],
     create: (context: ToolRegistryContext) => {
-      const terminalRuntime = createTerminalTool(
-        context.runtime,
-        context.requestApproval,
-      );
+      const terminalRuntime = createTerminalTool(context.runtime, context.requestApproval);
 
       return tool({
-        description:
-          'Run a command in the local terminal. The user must approve each command.',
+        description: 'Run a command in the local terminal. The user must approve each command.',
         inputSchema: terminalToolInputSchema,
         outputSchema: terminalToolOutputSchema,
         execute: async (input, options) => {
@@ -65,17 +57,10 @@ const toolsRegistry = {
   },
 } satisfies Record<string, ToolDefinition>;
 
-export function getToolsForNode(
-  scope: ToolScope,
-  node: ToolNode,
-  context: ToolRegistryContext,
-): ToolSet {
+export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolRegistryContext): ToolSet {
   return Object.fromEntries(
     Object.entries(toolsRegistry)
-      .filter(
-        ([, definition]) =>
-          definition.scopes.includes(scope) && definition.nodes.includes(node),
-      )
+      .filter(([, definition]) => definition.scopes.includes(scope) && definition.nodes.includes(node))
       .map(([name, definition]) => [name, definition.create(context)]),
   );
 }

@@ -1,9 +1,5 @@
 import { z } from 'zod';
-import type {
-  ToolApprovalRequester,
-  ToolExecutionResult,
-  ToolRuntime,
-} from './runtime';
+import type { ToolApprovalRequester, ToolExecutionResult, ToolRuntime } from '../../shared/tools-contracts';
 
 export const terminalToolInputSchema = z.object({
   sessionId: z.string().min(1).max(128).optional(),
@@ -25,10 +21,7 @@ export const terminalToolOutputSchema = z.object({
 export type TerminalToolInput = z.infer<typeof terminalToolInputSchema>;
 export type TerminalToolOutput = z.infer<typeof terminalToolOutputSchema>;
 
-export function createTerminalTool(
-  runtime: ToolRuntime,
-  requestApproval: ToolApprovalRequester,
-): ToolRuntime {
+export function createTerminalTool(runtime: ToolRuntime, requestApproval: ToolApprovalRequester): ToolRuntime {
   return {
     async execute(invocation, context): Promise<ToolExecutionResult> {
       if (invocation.name !== 'terminal') {
@@ -38,9 +31,7 @@ export function createTerminalTool(
       const runId = context.runId;
       const conversationId = context.conversationId;
       if (!runId || !conversationId) {
-        throw new Error(
-          'Terminal tools require a run and conversation identity.',
-        );
+        throw new Error('Terminal tools require a run and conversation identity.');
       }
 
       const approval = await requestApproval(

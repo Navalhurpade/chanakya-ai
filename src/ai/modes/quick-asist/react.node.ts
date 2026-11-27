@@ -1,7 +1,7 @@
 import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import { END, START, StateGraph, type GraphNode } from '@langchain/langgraph';
 import type { ModelMessage } from 'ai';
-import type { ChatPromptMessage } from '../../../shared/chat-contracts';
+import { NODES, type ChatPromptMessage } from '../../../shared/chat-contracts';
 import { aiState } from '../../state.ai';
 import type { StoredProvider } from '../../../shared/provider-contracts';
 import type { GenerateResponseOptions } from '../../engine';
@@ -35,7 +35,7 @@ export async function runQuickAssist(
   ) => Promise<string>,
 ): Promise<string> {
   const quickAssistNode: GraphNode<typeof aiState> = async (state) => {
-    if (state.mode !== 'quick-assist') {
+    if (state.mode !== NODES.quickAssist) {
       throw new Error(`Unsupported graph mode: ${state.mode}`);
     }
 
@@ -48,9 +48,9 @@ export async function runQuickAssist(
   };
 
   const graph = new StateGraph(aiState)
-    .addNode('quick-assist', quickAssistNode)
-    .addEdge(START, 'quick-assist')
-    .addEdge('quick-assist', END)
+    .addNode(NODES.quickAssist, quickAssistNode)
+    .addEdge(START, NODES.quickAssist)
+    .addEdge(NODES.quickAssist, END)
     .compile();
   const result = await graph.invoke(
     {
