@@ -4,16 +4,29 @@ import {
   streamText,
   type ModelMessage,
 } from 'ai';
-import type { ChatMode, ChatPromptMessage, ToolApprovalRequest } from '../shared/chat-contracts';
+import type {
+  ChatMode,
+  ChatPromptMessage,
+  ToolApprovalRequest,
+} from '../shared/chat-contracts';
 import type { StoredProvider } from '../shared/provider-contracts';
 import { getLanguageModel } from '../model-manager';
-import type { ToolApprovalDecision, ToolExecutionContext, ToolRuntime } from './tools/runtime';
+import type {
+  ToolApprovalDecision,
+  ToolExecutionContext,
+  ToolRuntime,
+} from './tools/runtime';
 import { runQuickAssist } from './modes/quick-asist/react.node';
 import { getToolsForNode } from './tools';
-import { AIMessage, HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
+import {
+  AIMessage,
+  HumanMessage,
+  type BaseMessage,
+} from '@langchain/core/messages';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
-export const DUMMY_SYSTEM_MESSAGE = 'You are a helpful assistant. Answer clearly and concisely.';
+export const DUMMY_SYSTEM_MESSAGE =
+  'You are a helpful assistant. Answer clearly and concisely.';
 
 registerTelemetry(
   LangSmithTelemetry({
@@ -49,7 +62,7 @@ async function generateModelResponse(
   });
   const result = streamText({
     model: getLanguageModel(provider),
-    system: new SystemMessage(DUMMY_SYSTEM_MESSAGE),
+    system: DUMMY_SYSTEM_MESSAGE,
     messages,
     abortSignal: options.signal,
     tools,
