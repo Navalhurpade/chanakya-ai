@@ -52,11 +52,34 @@ const eventBaseSchema = z.object({
   assistantMessageId: z.string().uuid(),
 });
 
+export const agentStageSchema = z.enum(['planning', 'executing', 'summarizing']);
+
+export const toolActivitySchema = z.object({
+  toolCallId: z.string().min(1).max(256),
+  toolName: z.string().min(1).max(128),
+  status: z.enum(['running', 'awaiting-approval', 'complete', 'error']),
+  input: z.string().max(50_000),
+  output: z.string().max(50_000).optional(),
+  error: z.string().max(2_000).optional(),
+});
+
 export const agentEventSchema = z.discriminatedUnion('type', [
   eventBaseSchema.extend({ type: z.literal('message-started') }),
   eventBaseSchema.extend({
     type: z.literal('text-delta'),
     delta: z.string().max(20_000),
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('agent-stage'),
+    stage: agentStageSchema,
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('agent-plan'),
+    plan: z.string().max(100_000),
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('tool-activity'),
+    activity: toolActivitySchema,
   }),
   eventBaseSchema.extend({
     type: z.literal('tool-approval-requested'),
@@ -84,6 +107,8 @@ export const cancelledChatRunSchema = z.object({
 export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
 export type ChatMode = z.infer<typeof chatModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
+export type AgentStage = z.infer<typeof agentStageSchema>;
+export type ToolActivity = z.infer<typeof toolActivitySchema>;
 export type ChatPromptMessage = z.infer<typeof messageSchema>;
 export type ToolApprovalDecisionInput = z.infer<typeof toolApprovalDecisionSchema>;
 export type ToolApprovalRequest = Extract<AgentEvent, { type: 'tool-approval-requested' }>;
@@ -93,4 +118,4 @@ export const NODES = {
   quickAssist: 'quick-assist',
   executor: 'executor',
   summarizer: 'summarizer',
-};
+} as const;

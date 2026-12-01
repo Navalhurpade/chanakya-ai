@@ -1,6 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import type { ToolExecutionContext, ToolExecutionResult, ToolInvocation, ToolRuntime } from '../shared/tools-contracts';
+import { environmentToolOutputSchema } from '../ai/tools/environment.tool';
 import { terminalToolInputSchema, terminalToolOutputSchema } from '../ai/tools/terminal.tool';
 import type { TerminalOutputEvent } from '../shared/terminal-contracts';
 
@@ -248,6 +250,17 @@ export class DesktopTerminalRuntime implements ToolRuntime {
 
   getSession(sessionId: string): TerminalSession | undefined {
     return this.sessions.get(sessionId);
+  }
+
+  getEnvironmentInfo() {
+    const { shell } = this.resolveShell();
+    return environmentToolOutputSchema.parse({
+      operatingSystem: `${os.type()} ${os.release()}`,
+      platform: process.platform,
+      architecture: process.arch,
+      shell,
+      workingDirectory: process.cwd(),
+    });
   }
 
   private finishCommand(

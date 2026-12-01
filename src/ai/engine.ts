@@ -1,14 +1,19 @@
 import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
-import { NODES, type ChatMode, type ChatPromptMessage, type ToolApprovalRequest } from '../shared/chat-contracts';
+import {
+  NODES,
+  type AgentStage,
+  type ChatMode,
+  type ChatPromptMessage,
+  type ToolActivity,
+  type ToolApprovalRequest,
+} from '../shared/chat-contracts';
 import type { StoredProvider } from '../shared/provider-contracts';
 import { getLanguageModel } from '../model-manager';
 import type { ToolApprovalDecision, ToolExecutionContext, ToolRuntime } from '../shared/tools-contracts';
+import { runAgent } from './modes/agent/agent.node';
 import { runQuickAssist } from './modes/quick-asist/react.node';
-import { getToolsForNode } from './tools';
-import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { getToolsForNode, type ToolNode } from './tools';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
-
-export const DUMMY_SYSTEM_MESSAGE = 'You are a helpful assistant. Answer clearly and concisely.';
 
 registerTelemetry(
   LangSmithTelemetry({
@@ -23,6 +28,9 @@ export type GenerateResponseOptions = {
   runId: string;
   conversationId: string;
   onTextDelta: (delta: string) => void;
+  onAgentStage: (stage: AgentStage) => void;
+  onAgentPlan: (plan: string) => void;
+  onToolActivity: (activity: ToolActivity) => void;
   toolRuntime: ToolRuntime;
   requestToolApproval: (
     request: Omit<ToolApprovalRequest, 'type' | 'assistantMessageId'>,
@@ -30,12 +38,14 @@ export type GenerateResponseOptions = {
   ) => Promise<ToolApprovalDecision>;
 };
 
-async function generateModelResponse(
+export async function generateModelResponse(
   messages: ModelMessage[],
   provider: StoredProvider,
   options: GenerateResponseOptions,
+  node: ToolNode,
+  systemPrompt: string,
 ) {
-  const tools = getToolsForNode('chat', NODES.quickAssist, {
+  const tools = getToolsForNode('chat', node, {
     runtime: options.toolRuntime,
     runId: options.runId,
     conversationId: options.conversationId,
@@ -44,7 +54,7 @@ async function generateModelResponse(
   });
   const result = streamText({
     model: getLanguageModel(provider),
-    system: DUMMY_SYSTEM_MESSAGE,
+    system: systemPrompt,
     messages,
     abortSignal: options.signal,
     tools,
@@ -52,11 +62,56 @@ async function generateModelResponse(
   });
 
   let response = '';
-  for await (const delta of result.textStream) {
-    response += delta;
-    options.onTextDelta(delta);
+  for await (const part of result.fullStream) {
+    switch (part.type) {
+      case 'text-delta':
+        response += part.text;
+        options.onTextDelta(part.text);
+        break;
+      case 'tool-call':
+        options.onToolActivity({
+          toolCallId: part.toolCallId,
+          toolName: part.toolName,
+          status: 'running',
+          input: formatToolValue(part.input),
+        });
+        break;
+      case 'tool-result':
+        options.onToolActivity({
+          toolCallId: part.toolCallId,
+          toolName: part.toolName,
+          status: 'complete',
+          input: formatToolValue(part.input),
+          output: formatToolValue(part.output),
+        });
+        break;
+      case 'tool-error':
+        options.onToolActivity({
+          toolCallId: part.toolCallId,
+          toolName: part.toolName,
+          status: 'error',
+          input: formatToolValue(part.input),
+          error: formatToolError(part.error),
+        });
+        break;
+      case 'error':
+        throw part.error;
+    }
   }
   return response;
+}
+
+const TOOL_ACTIVITY_TEXT_LIMIT = 48_000;
+
+function formatToolValue(value: unknown): string {
+  const formatted = JSON.stringify(value, null, 2) ?? String(value);
+  if (formatted.length <= TOOL_ACTIVITY_TEXT_LIMIT) return formatted;
+  return `${formatted.slice(0, TOOL_ACTIVITY_TEXT_LIMIT)}\n... output truncated ...`;
+}
+
+function formatToolError(error: unknown): string {
+  const message = error instanceof Error ? error.message : formatToolValue(error);
+  return message.slice(0, 2_000);
 }
 
 export async function generateResponse(
@@ -66,6 +121,8 @@ export async function generateResponse(
 ) {
   switch (options.mode) {
     case NODES.quickAssist:
-      return runQuickAssist(messages, provider, options, generateModelResponse);
+      return runQuickAssist(messages, provider, options);
+    case 'agent':
+      return runAgent(messages, provider, options);
   }
 }

@@ -28,9 +28,12 @@ import {
   useState,
 } from 'react';
 import { createRoot } from 'react-dom/client';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
 import {
   NODES,
+  type AgentStage,
   type AgentEvent,
   type ChatMode,
   type ChatPromptMessage,
@@ -168,7 +171,7 @@ function App() {
     if (hasMessages && chatRef.current) {
       chatRef.current.scrollTop = chatRef.current.scrollHeight;
     }
-  }, [activeId, activeConversation?.messages.length, hasMessages]);
+  }, [activeId, activeConversation?.messages, hasMessages]);
 
   useLayoutEffect(() => {
     const textarea = messageRef.current;
@@ -216,6 +219,15 @@ function App() {
           break;
         case 'text-delta':
           store.appendAssistantDelta(event.conversationId, event.assistantMessageId, event.delta);
+          break;
+        case 'agent-stage':
+          store.setAssistantAgentStage(event.conversationId, event.assistantMessageId, event.stage);
+          break;
+        case 'agent-plan':
+          store.setAssistantPlan(event.conversationId, event.assistantMessageId, event.plan);
+          break;
+        case 'tool-activity':
+          store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
           break;
         case 'tool-approval-requested':
           setApprovalQueue((queue) => [
@@ -541,14 +553,14 @@ function App() {
                   aria-expanded={modeMenuOpen}
                 >
                   <Sparkles size={13} />
-                  <span>Quick Assist</span>
+                  <span>{chatMode === 'agent' ? 'Agent' : 'Quick Assist'}</span>
                   <ChevronDown size={14} />
                 </button>
                 {modeMenuOpen && (
                   <div className="mode-dropdown" role="menu">
                     <button
                       type="button"
-                      className="mode-option active"
+                      className={`mode-option${chatMode === NODES.quickAssist ? ' active' : ''}`}
                       role="menuitemradio"
                       aria-checked={chatMode === NODES.quickAssist}
                       onClick={() => {
@@ -561,14 +573,16 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      className="mode-option"
+                      className={`mode-option${chatMode === 'agent' ? ' active' : ''}`}
                       role="menuitemradio"
-                      aria-checked={false}
-                      disabled
-                      title="Agent mode is not available yet."
+                      aria-checked={chatMode === 'agent'}
+                      onClick={() => {
+                        setChatMode('agent');
+                        setModeMenuOpen(false);
+                      }}
                     >
                       <span>Agent</span>
-                      <small>Coming soon</small>
+                      <small>Available</small>
                     </button>
                   </div>
                 )}
@@ -758,7 +772,7 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
           <div className="message-meta">
             You <span>Just now</span>
           </div>
-          <p>{message.content}</p>
+          <MarkdownContent content={message.content} className="user-markdown" />
         </div>
       </article>
     );
@@ -772,10 +786,70 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
       <div className="message-content">
         <div className="message-meta">
           Chanakya
-          {message.status === 'streaming' && <span className="streaming-label">Generating</span>}
+          {message.agentStage && (
+            <span className={`agent-stage-label ${message.status ?? ''}`}>
+              {getAgentStageLabel(message.agentStage, message.status)}
+            </span>
+          )}
+          {message.status === 'streaming' && !message.agentStage && <span className="streaming-label">Generating</span>}
         </div>
-        {message.content && <p className="assistant-text">{message.content}</p>}
-        {message.status === 'streaming' && !message.content && (
+        {message.plan && (
+          <section className="agent-plan">
+            <div className="agent-panel-heading">
+              <strong>Plan</strong>
+              <span>Generated</span>
+            </div>
+            <MarkdownContent content={message.plan} className="agent-plan-content" />
+          </section>
+        )}
+        {message.toolActivities && message.toolActivities.length > 0 && (
+          <section className="tool-activity-list" aria-label="Agent tool activity">
+            <div className="tool-activity-heading">Activity</div>
+            {message.toolActivities.map((activity) => (
+              <details
+                className="tool-activity"
+                key={activity.toolCallId}
+              >
+                <summary>
+                  <span className="tool-activity-name">{activity.toolName}</span>
+                  <span className={`tool-status ${activity.status}`}>{getToolStatusLabel(activity.status)}</span>
+                </summary>
+                <div className="tool-activity-content">
+                  <strong>Input</strong>
+                  <pre>{activity.input}</pre>
+                  {activity.output && (
+                    <>
+                      <strong>Output</strong>
+                      <pre>{activity.output}</pre>
+                    </>
+                  )}
+                  {activity.error && (
+                    <>
+                      <strong className="tool-error-label">Error</strong>
+                      <pre className="tool-error-output">{activity.error}</pre>
+                    </>
+                  )}
+                </div>
+              </details>
+            ))}
+          </section>
+        )}
+        {message.agentStage ? (
+          <section className="agent-summary">
+            <div className="agent-panel-heading">
+              <strong>Final summary</strong>
+              <span>{message.status === 'complete' ? 'Complete' : message.status === 'error' ? 'Stopped' : 'In progress'}</span>
+            </div>
+            {message.content ? (
+              <MarkdownContent content={message.content} className="assistant-text" />
+            ) : message.status === 'streaming' ? (
+              <div className="agent-summary-pending">The agent will summarize its work here.</div>
+            ) : null}
+          </section>
+        ) : (
+          message.content && <MarkdownContent content={message.content} className="assistant-text" />
+        )}
+        {message.status === 'streaming' && !message.content && !message.agentStage && (
           <div className="streaming-indicator">
             <span />
             <span />
@@ -798,6 +872,41 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
       </div>
     </article>
   );
+}
+
+function MarkdownContent({ content, className }: { content: string; className: string }) {
+  return (
+    <div className={`markdown-content ${className}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+    </div>
+  );
+}
+
+function getAgentStageLabel(stage: AgentStage, status: ChatMessage['status']): string {
+  if (status === 'complete') return 'Complete';
+  if (status === 'error') return 'Stopped';
+  if (status === 'cancelled') return 'Cancelled';
+  switch (stage) {
+    case 'planning':
+      return 'Generating plan';
+    case 'executing':
+      return 'Executing plan';
+    case 'summarizing':
+      return 'Writing final summary';
+  }
+}
+
+function getToolStatusLabel(status: NonNullable<ChatMessage['toolActivities']>[number]['status']): string {
+  switch (status) {
+    case 'running':
+      return 'Running';
+    case 'awaiting-approval':
+      return 'Needs approval';
+    case 'complete':
+      return 'Complete';
+    case 'error':
+      return 'Failed';
+  }
 }
 
 function SettingsModal({

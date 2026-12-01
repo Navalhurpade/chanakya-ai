@@ -74,6 +74,18 @@ export function createAgentService(
         ...request,
         assistantMessageId: input.assistantMessageId,
       });
+      publish({
+        type: 'tool-activity',
+        runId: input.runId,
+        conversationId: input.conversationId,
+        assistantMessageId: input.assistantMessageId,
+        activity: {
+          toolCallId: request.approvalId,
+          toolName: request.toolName,
+          status: 'awaiting-approval',
+          input: formatApprovalInput(request.command, request.workingDirectory),
+        },
+      });
     });
   }
 
@@ -102,6 +114,9 @@ export function createAgentService(
         toolRuntime,
         requestToolApproval: (request, context) => requestToolApproval(request, context.signal, input),
         onTextDelta: (delta) => publish({ type: 'text-delta', ...eventBase, delta }),
+        onAgentStage: (stage) => publish({ type: 'agent-stage', ...eventBase, stage }),
+        onAgentPlan: (plan) => publish({ type: 'agent-plan', ...eventBase, plan }),
+        onToolActivity: (activity) => publish({ type: 'tool-activity', ...eventBase, activity }),
       });
 
       publish({
@@ -157,3 +172,9 @@ export function createAgentService(
 }
 
 export { isTerminalEvent };
+
+function formatApprovalInput(command: string, workingDirectory: string): string {
+  const input = JSON.stringify({ command, workingDirectory }, null, 2);
+  if (input.length <= 48_000) return input;
+  return `${input.slice(0, 48_000)}\n... output truncated ...`;
+}

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { AgentStage, ToolActivity } from '../shared/chat-contracts';
 
 export type ChatMessage = {
   id?: string;
@@ -7,6 +8,9 @@ export type ChatMessage = {
   content: string;
   status?: 'streaming' | 'complete' | 'error' | 'cancelled';
   error?: string;
+  agentStage?: AgentStage;
+  plan?: string;
+  toolActivities?: ToolActivity[];
 };
 
 export type Conversation = {
@@ -32,6 +36,9 @@ type ChatStore = {
     provider: SelectedProvider | null,
   ) => { conversationId: string; assistantMessageId: string } | null;
   appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
+  setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
+  setAssistantPlan: (conversationId: string, messageId: string, plan: string) => void;
+  upsertAssistantToolActivity: (conversationId: string, messageId: string, activity: ToolActivity) => void;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
   failAssistantMessage: (conversationId: string, messageId: string, error: string) => void;
   cancelAssistantMessage: (conversationId: string, messageId: string) => void;
@@ -126,6 +133,54 @@ export const useChatStore = create<ChatStore>()(
                       ? { ...message, content: message.content + delta }
                       : message,
                   ),
+                }
+              : conversation,
+          ),
+        })),
+      setAssistantAgentStage: (conversationId, messageId, stage) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) =>
+                    message.id === messageId ? { ...message, agentStage: stage } : message,
+                  ),
+                }
+              : conversation,
+          ),
+        })),
+      setAssistantPlan: (conversationId, messageId, plan) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) =>
+                    message.id === messageId ? { ...message, plan } : message,
+                  ),
+                }
+              : conversation,
+          ),
+        })),
+      upsertAssistantToolActivity: (conversationId, messageId, activity) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) => {
+                    if (message.id !== messageId) return message;
+                    const activities = message.toolActivities ?? [];
+                    const existingIndex = activities.findIndex((item) => item.toolCallId === activity.toolCallId);
+                    return {
+                      ...message,
+                      toolActivities:
+                        existingIndex < 0
+                          ? [...activities, activity]
+                          : activities.map((item, index) => (index === existingIndex ? activity : item)),
+                    };
+                  }),
                 }
               : conversation,
           ),

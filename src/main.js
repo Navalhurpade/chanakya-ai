@@ -8,6 +8,7 @@ import { registerChatIpc } from './main/chat-ipc';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
 import { DesktopTerminalRuntime } from './main/terminal-runtime';
 import { registerTerminalIpc } from './main/terminal-ipc';
+import { createDesktopToolRuntime } from './main/tool-runtime';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -76,7 +77,10 @@ app.whenReady().then(() => {
     );
   };
   const terminalRuntime = new DesktopTerminalRuntime();
-  const agent = createAgentService(loadProviderForChat, terminalRuntime);
+  const agent = createAgentService(
+    loadProviderForChat,
+    createDesktopToolRuntime(terminalRuntime),
+  );
   registerProviderIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
