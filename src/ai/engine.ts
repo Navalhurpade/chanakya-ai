@@ -38,6 +38,20 @@ export type GenerateResponseOptions = {
   ) => Promise<ToolApprovalDecision>;
 };
 
+function ensureGooglePromptEndsWithUser(
+  messages: ModelMessage[],
+  node: ToolNode,
+): ModelMessage[] {
+  if (messages.at(-1)?.role !== 'assistant') return messages;
+
+  const continuation =
+    node === NODES.summarizer
+      ? 'Provide the final answer based on the completed work.'
+      : 'Continue with the requested task using the plan above.';
+
+  return [...messages, { role: 'user', content: continuation }];
+}
+
 export async function generateModelResponse(
   messages: ModelMessage[],
   provider: StoredProvider,
@@ -52,10 +66,14 @@ export async function generateModelResponse(
     signal: options.signal,
     requestApproval: options.requestToolApproval,
   });
+  const promptMessages =
+    provider.kind === 'google'
+      ? ensureGooglePromptEndsWithUser(messages, node)
+      : messages;
   const result = streamText({
     model: getLanguageModel(provider),
     system: systemPrompt,
-    messages,
+    messages: promptMessages,
     abortSignal: options.signal,
     tools,
     stopWhen: stepCountIs(5),
