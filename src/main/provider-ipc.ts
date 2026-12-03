@@ -12,6 +12,7 @@ import {
   storedProviderSettingsSchema,
   type ProviderSettings,
 } from '../shared/provider-contracts';
+import { validateHttpEndpoint } from './url-validation';
 
 const storageFile = () => path.join(app.getPath('userData'), 'providers.dat');
 const emptySettings = {
@@ -112,93 +113,6 @@ function toPublicSettings(
   return providerSettingsSchema.parse(result);
 }
 
-function isPrivateOrLocalHost(hostname: string) {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const mappedIpv4 = host.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mappedIpv4) return isPrivateOrLocalHost(mappedIpv4[1]);
-  const mappedHex = host.match(/^::ffff:([a-f\d]{1,4}):([a-f\d]{1,4})$/);
-  if (mappedHex) {
-    const address =
-      (Number.parseInt(mappedHex[1], 16) << 16) |
-      Number.parseInt(mappedHex[2], 16);
-    return isPrivateOrLocalHost(
-      [
-        (address >>> 24) & 255,
-        (address >>> 16) & 255,
-        (address >>> 8) & 255,
-        address & 255,
-      ].join('.'),
-    );
-  }
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.lan') ||
-    host.endsWith('.home') ||
-    host === '::' ||
-    host === '::1' ||
-    /^fe[89ab][a-f\d]:/.test(host) ||
-    /^f[cd][a-f\d]{2}:/.test(host)
-  ) {
-    return true;
-  }
-
-  const octets = host.split('.').map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  ) {
-    return false;
-  }
-  const [first, second] = octets;
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    first >= 224
-  );
-}
-
-function validateCustomEndpoint(
-  rawUrl: string | undefined,
-  allowPrivateNetwork: boolean,
-) {
-  if (!rawUrl) throw new Error('A base URL is required for a custom provider.');
-
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    throw new Error('Enter a valid custom provider base URL.');
-  }
-
-  if (url.username || url.password || url.search || url.hash) {
-    throw new Error(
-      'The base URL cannot contain credentials, query parameters, or a fragment.',
-    );
-  }
-
-  const privateHost = isPrivateOrLocalHost(url.hostname);
-  if (privateHost && !allowPrivateNetwork) {
-    throw new Error(
-      'Local and private network URLs are blocked by default. Enable the private-network option only if you trust this endpoint.',
-    );
-  }
-  if (
-    url.protocol !== 'https:' &&
-    !(url.protocol === 'http:' && privateHost && allowPrivateNetwork)
-  ) {
-    throw new Error('Custom provider URLs must use HTTPS.');
-  }
-  return url.toString().replace(/\/+$/, '');
-}
-
 function validateCustomHeaders(headers: Record<string, string> | undefined) {
   const result: Record<string, string> = {};
   const forbidden = new Set([
@@ -274,7 +188,11 @@ export function registerProviderIpc(
 
       const baseUrl =
         input.kind === 'custom'
-          ? validateCustomEndpoint(input.baseUrl, input.allowPrivateNetwork)
+          ? validateHttpEndpoint(
+              input.baseUrl,
+              input.allowPrivateNetwork,
+              'custom provider',
+            )
           : undefined;
       const customHeaders = input.customHeaders
         ? validateCustomHeaders(input.customHeaders)

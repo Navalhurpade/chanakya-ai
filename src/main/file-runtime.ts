@@ -9,6 +9,8 @@ import type {
 import {
   editFileToolInputSchema,
   editFileToolOutputSchema,
+  listFilesToolInputSchema,
+  listFilesToolOutputSchema,
   readFileToolInputSchema,
   readFileToolOutputSchema,
   writeFileToolInputSchema,
@@ -36,6 +38,8 @@ export async function executeFileTool(
   context: ToolExecutionContext,
 ): Promise<ToolExecutionResult> {
   switch (invocation.name) {
+    case 'list_files':
+      return listFiles(invocation, context);
     case 'read_file':
       return readFile(invocation, context);
     case 'edit_file':
@@ -45,6 +49,67 @@ export async function executeFileTool(
     default:
       throw new Error(`Unexpected file tool name: ${invocation.name}`);
   }
+}
+
+async function listFiles(
+  invocation: ToolInvocation,
+  context: ToolExecutionContext,
+): Promise<ToolExecutionResult> {
+  const input = listFilesToolInputSchema.parse(invocation.input);
+  const absolutePath = path.resolve(input.path);
+  const rootStat = await fs.promises.stat(absolutePath);
+  if (!rootStat.isDirectory()) {
+    throw new Error('list_files can only inspect a directory.');
+  }
+  if (context.signal.aborted) throw new Error('File listing was cancelled.');
+
+  const entries: Array<{
+    path: string;
+    type: 'file' | 'directory' | 'symlink' | 'other';
+  }> = [];
+  let truncated = false;
+
+  async function visit(directory: string, depth: number): Promise<void> {
+    const children = await fs.promises.readdir(directory, {
+      withFileTypes: true,
+    });
+    children.sort((left, right) =>
+      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+    );
+
+    for (const child of children) {
+      if (context.signal.aborted)
+        throw new Error('File listing was cancelled.');
+      if (entries.length >= input.max_entries) {
+        truncated = true;
+        return;
+      }
+
+      const childPath = path.join(directory, child.name);
+      const type = child.isSymbolicLink()
+        ? 'symlink'
+        : child.isDirectory()
+          ? 'directory'
+          : child.isFile()
+            ? 'file'
+            : 'other';
+      entries.push({ path: childPath, type });
+
+      if (type === 'directory' && depth < input.max_depth) {
+        await visit(childPath, depth + 1);
+        if (truncated) return;
+      }
+    }
+  }
+
+  await visit(absolutePath, 1);
+  return {
+    output: listFilesToolOutputSchema.parse({
+      path: absolutePath,
+      entries,
+      truncated,
+    }),
+  };
 }
 
 async function readFile(

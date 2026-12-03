@@ -6,9 +6,12 @@ import {
   environmentToolInputSchema,
   environmentToolOutputSchema,
 } from './environment.tool';
+import { searchToolInputSchema, searchToolOutputSchema } from './search.tool';
 import {
   editFileToolInputSchema,
   editFileToolOutputSchema,
+  listFilesToolInputSchema,
+  listFilesToolOutputSchema,
   readFileToolInputSchema,
   readFileToolOutputSchema,
   writeFileToolInputSchema,
@@ -75,15 +78,39 @@ const toolsRegistry = {
       });
     },
   },
+  search_web: {
+    scopes: ['chat'],
+    nodes: [NODES.quickAssist, NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'search_web',
+        'Search the configured web search provider for current information. Use this for recent or time-sensitive facts and summarize results with their source URLs. Do not use it for tasks that do not need external information.',
+        searchToolInputSchema,
+        searchToolOutputSchema,
+        context,
+      ),
+  },
   read_file: {
     scopes: ['chat'],
     nodes: [NODES.executor],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'read_file',
-        'Read a file, optionally selecting a line range. Output lines are numbered.',
+        'Inspect a file before editing. Read only the relevant line range when possible; output lines are numbered.',
         readFileToolInputSchema,
         readFileToolOutputSchema,
+        context,
+      ),
+  },
+  list_files: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'list_files',
+        'List files and directories in sorted order. Use this to discover exact paths before reading or editing; results are bounded by depth and entry count.',
+        listFilesToolInputSchema,
+        listFilesToolOutputSchema,
         context,
       ),
   },
@@ -93,7 +120,7 @@ const toolsRegistry = {
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'edit_file',
-        'Replace one exact, unique string in a file.',
+        'Make a surgical edit by replacing one exact, unique string. Read the file first and include enough surrounding text to uniquely identify the intended change.',
         editFileToolInputSchema,
         editFileToolOutputSchema,
         context,
@@ -105,7 +132,7 @@ const toolsRegistry = {
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'write_file',
-        'Create a new file or overwrite a small configuration file (maximum 32 KB).',
+        'Create a new file or overwrite a small configuration file (maximum 32 KB). Prefer edit_file for changes to existing source files.',
         writeFileToolInputSchema,
         writeFileToolOutputSchema,
         context,

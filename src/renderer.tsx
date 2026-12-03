@@ -31,6 +31,10 @@ import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
+import type {
+  SaveSearchProviderInput,
+  SearchProviderSettings,
+} from './shared/search-provider-contracts';
 import {
   NODES,
   type AgentStage,
@@ -44,7 +48,7 @@ import type { ChatMessage } from './stores/chat-store';
 import { useChatStore } from './stores/chat-store';
 import './index.css';
 
-type SettingsTab = 'providers' | 'models' | 'general';
+type SettingsTab = 'providers' | 'search' | 'models' | 'general';
 type ActiveChatRun = {
   runId: string;
   conversationId: string;
@@ -114,6 +118,12 @@ const initialProviderSettings: ProviderSettings = {
   providers: [],
   selectedProviderId: null,
 };
+const initialSearchProviderSettings: SearchProviderSettings = {
+  url: null,
+  enabled: false,
+  allowPrivateNetwork: false,
+  hasCustomHeaders: false,
+};
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong.';
 }
@@ -138,6 +148,8 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
+  const [searchProviderSettings, setSearchProviderSettings] =
+    useState<SearchProviderSettings>(initialSearchProviderSettings);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -317,7 +329,12 @@ function App() {
     setSettingsLoading(true);
     setSettingsError('');
     try {
-      setProviderSettings(await window.chanakya.providers.list());
+      const [providers, searchProvider] = await Promise.all([
+        window.chanakya.providers.list(),
+        window.chanakya.searchProvider.get(),
+      ]);
+      setProviderSettings(providers);
+      setSearchProviderSettings(searchProvider);
     } catch (error) {
       setSettingsError(getErrorMessage(error));
     } finally {
@@ -663,11 +680,13 @@ function App() {
         <SettingsModal
           activeTab={settingsTab}
           settings={providerSettings}
+          searchSettings={searchProviderSettings}
           loading={settingsLoading}
           error={settingsError}
           onClose={() => setSettingsOpen(false)}
           onSelectTab={setSettingsTab}
           onSettingsChange={setProviderSettings}
+          onSearchSettingsChange={setSearchProviderSettings}
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
       )}
@@ -912,20 +931,24 @@ function getToolStatusLabel(status: NonNullable<ChatMessage['toolActivities']>[n
 function SettingsModal({
   activeTab,
   settings,
+  searchSettings,
   loading,
   error,
   onClose,
   onSelectTab,
   onSettingsChange,
+  onSearchSettingsChange,
   onSelectProvider,
 }: {
   activeTab: SettingsTab;
   settings: ProviderSettings;
+  searchSettings: SearchProviderSettings;
   loading: boolean;
   error: string;
   onClose: () => void;
   onSelectTab: (tab: SettingsTab) => void;
   onSettingsChange: (settings: ProviderSettings) => void;
+  onSearchSettingsChange: (settings: SearchProviderSettings) => void;
   onSelectProvider: (providerId: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
@@ -940,6 +963,18 @@ function SettingsModal({
       onSettingsChange(await window.chanakya.providers.save(input));
       setCreating(false);
       setEditingProvider(null);
+    } catch (saveError) {
+      setActionError(getErrorMessage(saveError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveSearchProvider(input: SaveSearchProviderInput) {
+    setSaving(true);
+    setActionError('');
+    try {
+      onSearchSettingsChange(await window.chanakya.searchProvider.save(input));
     } catch (saveError) {
       setActionError(getErrorMessage(saveError));
     } finally {
@@ -983,7 +1018,7 @@ function SettingsModal({
           </button>
         </div>
         <div className="settings-tabs">
-          {(['providers', 'models', 'general'] as const).map((tab) => (
+          {(['providers', 'search', 'models', 'general'] as const).map((tab) => (
             <button
               className={`settings-tab${activeTab === tab ? ' active' : ''}`}
               key={tab}
@@ -1087,6 +1122,29 @@ function SettingsModal({
               )}
             </section>
           )}
+          {activeTab === 'search' && (
+            <section className="settings-section">
+              <div className="settings-intro">
+                <div>
+                  <h3>Web search</h3>
+                  <p>
+                    Connect an HTTP search endpoint. Custom headers are encrypted and never returned to the UI.
+                  </p>
+                </div>
+              </div>
+              {error && <div className="settings-error">{error}</div>}
+              {loading ? (
+                <div className="settings-loading">Loading search settings…</div>
+              ) : (
+                <SearchProviderForm
+                  settings={searchSettings}
+                  saving={saving}
+                  error={actionError}
+                  onSave={saveSearchProvider}
+                />
+              )}
+            </section>
+          )}
           {activeTab === 'models' && (
             <section className="settings-section">
               <div className="settings-intro">
@@ -1153,6 +1211,100 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     value !== null &&
     !Array.isArray(value) &&
     Object.values(value).every((item) => typeof item === 'string')
+  );
+}
+
+function SearchProviderForm({
+  settings,
+  saving,
+  error,
+  onSave,
+}: {
+  settings: SearchProviderSettings;
+  saving: boolean;
+  error: string;
+  onSave: (input: SaveSearchProviderInput) => Promise<void>;
+}) {
+  const [url, setUrl] = useState(settings.url ?? '');
+  const [customHeaders, setCustomHeaders] = useState('');
+  const [enabled, setEnabled] = useState(settings.enabled);
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(settings.allowPrivateNetwork);
+  const [formError, setFormError] = useState('');
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError('');
+    let parsedHeaders: Record<string, string> | undefined;
+    if (customHeaders.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(customHeaders);
+        if (!isStringRecord(parsed)) {
+          setFormError('Custom headers must be a JSON object with string values.');
+          return;
+        }
+        parsedHeaders = parsed;
+      } catch {
+        setFormError('Enter custom headers as valid JSON.');
+        return;
+      }
+    }
+
+    await onSave({
+      url,
+      enabled,
+      allowPrivateNetwork,
+      ...(parsedHeaders ? { customHeaders: parsedHeaders } : {}),
+    });
+  }
+
+  return (
+    <form className="provider-form" onSubmit={submit}>
+      <label className="settings-field">
+        Search endpoint URL
+        <input
+          required
+          type="url"
+          maxLength={2048}
+          value={url}
+          onChange={(event) => setUrl(event.target.value)}
+          placeholder="https://your-domain.example/v1/search"
+        />
+      </label>
+      <label className="settings-field">
+        Custom headers (optional JSON) {settings.hasCustomHeaders && <span>(saved securely)</span>}
+        <textarea
+          rows={3}
+          value={customHeaders}
+          onChange={(event) => setCustomHeaders(event.target.value)}
+          placeholder={
+            settings.hasCustomHeaders
+              ? 'Saved securely · leave blank to keep, enter {} to clear'
+              : '{"Authorization": "Bearer YOUR_API_KEY"}'
+          }
+        />
+      </label>
+      <label className="private-network-option">
+        <input
+          type="checkbox"
+          checked={allowPrivateNetwork}
+          onChange={(event) => setAllowPrivateNetwork(event.target.checked)}
+        />
+        <span>
+          Allow a local/private network endpoint
+          <small>Only enable this for a self-hosted endpoint you trust.</small>
+        </span>
+      </label>
+      <label className="private-network-option enabled-option">
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        <span>Enable web search</span>
+      </label>
+      {(formError || error) && <div className="settings-error">{formError || error}</div>}
+      <div className="provider-form-actions">
+        <button type="submit" className="done-button" disabled={saving}>
+          {saving ? 'Saving…' : 'Save search provider'}
+        </button>
+      </div>
+    </form>
   );
 }
 

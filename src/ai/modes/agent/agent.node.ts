@@ -2,6 +2,10 @@ import { END, START, StateGraph, type GraphNode } from '@langchain/langgraph';
 import { NODES, type ChatPromptMessage } from '../../../shared/chat-contracts';
 import { aiState } from '../../state.ai';
 import type { StoredProvider } from '../../../shared/provider-contracts';
+import {
+  environmentToolInputSchema,
+  environmentToolOutputSchema,
+} from '../../tools/environment.tool';
 import type { GenerateResponseOptions } from '../../engine';
 import { createExecutorNode } from './executor.node';
 import { createPlannerNode } from './planner.node';
@@ -13,9 +17,38 @@ export async function runAgent(
   provider: StoredProvider,
   options: GenerateResponseOptions,
 ): Promise<string> {
-  const plannerNode: GraphNode<typeof aiState> = createPlannerNode(provider, options);
-  const executorNode: GraphNode<typeof aiState> = createExecutorNode(provider, options);
-  const summarizerNode: GraphNode<typeof aiState> = createSummarizerNode(provider, options);
+  const environmentResult = await options.toolRuntime.execute(
+    {
+      id: `agent-environment-${options.runId}`,
+      name: 'get_environment',
+      input: environmentToolInputSchema.parse({}),
+    },
+    {
+      signal: options.signal,
+      runId: options.runId,
+      conversationId: options.conversationId,
+    },
+  );
+  const environment = environmentToolOutputSchema.parse(
+    environmentResult.output,
+  );
+  const environmentContext = `Environment (get_environment output):\n${JSON.stringify(environment, null, 2)}`;
+
+  const plannerNode: GraphNode<typeof aiState> = createPlannerNode(
+    provider,
+    options,
+    environmentContext,
+  );
+  const executorNode: GraphNode<typeof aiState> = createExecutorNode(
+    provider,
+    options,
+    environmentContext,
+  );
+  const summarizerNode: GraphNode<typeof aiState> = createSummarizerNode(
+    provider,
+    options,
+    environmentContext,
+  );
 
   const graph = new StateGraph(aiState)
     .addNode(NODES.planner, plannerNode)

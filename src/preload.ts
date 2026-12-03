@@ -8,6 +8,11 @@ import {
   setProviderEnabledInputSchema,
 } from './shared/provider-contracts';
 import {
+  saveSearchProviderInputSchema,
+  searchProviderChannels,
+  searchProviderSettingsSchema,
+} from './shared/search-provider-contracts';
+import {
   acceptedChatRunSchema,
   agentEventSchema,
   cancelRunInputSchema,
@@ -94,6 +99,19 @@ const api: DesktopApi = {
         await ipcRenderer.invoke(
           ipcChannels.selectProvider,
           selectProviderInputSchema.parse({ providerId }),
+        ),
+      ),
+  },
+  searchProvider: {
+    get: async () =>
+      searchProviderSettingsSchema.parse(
+        await ipcRenderer.invoke(searchProviderChannels.get),
+      ),
+    save: async (input) =>
+      searchProviderSettingsSchema.parse(
+        await ipcRenderer.invoke(
+          searchProviderChannels.save,
+          saveSearchProviderInputSchema.parse(input),
         ),
       ),
   },

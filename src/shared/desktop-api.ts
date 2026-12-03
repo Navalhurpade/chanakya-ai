@@ -1,5 +1,9 @@
 import type { ProviderSettings, SaveProviderInput } from './provider-contracts';
 import type {
+  SaveSearchProviderInput,
+  SearchProviderSettings,
+} from './search-provider-contracts';
+import type {
   AgentEvent,
   SendMessageInput,
   ToolApprovalDecisionInput,
@@ -30,6 +34,10 @@ export type DesktopApi = {
       enabled: boolean,
     ) => Promise<ProviderSettings>;
     select: (providerId: string | null) => Promise<ProviderSettings>;
+  };
+  searchProvider: {
+    get: () => Promise<SearchProviderSettings>;
+    save: (input: SaveSearchProviderInput) => Promise<SearchProviderSettings>;
   };
   terminal: {
     startSession: (

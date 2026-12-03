@@ -6,6 +6,10 @@ import started from 'electron-squirrel-startup';
 import { createAgentService } from './ai/agent-service';
 import { registerChatIpc } from './main/chat-ipc';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
+import {
+  loadSearchProviderForTool,
+  registerSearchProviderIpc,
+} from './main/search-provider-ipc';
 import { DesktopTerminalRuntime } from './main/terminal-runtime';
 import { registerTerminalIpc } from './main/terminal-ipc';
 import { createDesktopToolRuntime } from './main/tool-runtime';
@@ -79,9 +83,10 @@ app.whenReady().then(() => {
   const terminalRuntime = new DesktopTerminalRuntime();
   const agent = createAgentService(
     loadProviderForChat,
-    createDesktopToolRuntime(terminalRuntime),
+    createDesktopToolRuntime(terminalRuntime, loadSearchProviderForTool),
   );
   registerProviderIpc(isTrustedRendererSender);
+  registerSearchProviderIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
   createWindow();
