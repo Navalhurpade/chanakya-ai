@@ -24,6 +24,7 @@ registerTelemetry(
 
 export type GenerateResponseOptions = {
   mode: ChatMode;
+  internetEnabled: boolean;
   signal: AbortSignal;
   runId: string;
   conversationId: string;
@@ -65,6 +66,7 @@ export async function generateModelResponse(
     conversationId: options.conversationId,
     signal: options.signal,
     requestApproval: options.requestToolApproval,
+    internetEnabled: options.internetEnabled,
   });
   const promptMessages =
     provider.kind === 'google'

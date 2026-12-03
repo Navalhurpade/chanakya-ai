@@ -3,6 +3,7 @@ import type {
   SaveSearchProviderInput,
   SearchProviderSettings,
 } from './search-provider-contracts';
+import type { AttachedFile } from './attachment-contracts';
 import type {
   AgentEvent,
   SendMessageInput,
@@ -38,6 +39,9 @@ export type DesktopApi = {
   searchProvider: {
     get: () => Promise<SearchProviderSettings>;
     save: (input: SaveSearchProviderInput) => Promise<SearchProviderSettings>;
+  };
+  attachments: {
+    pickFiles: () => Promise<AttachedFile[]>;
   };
   terminal: {
     startSession: (

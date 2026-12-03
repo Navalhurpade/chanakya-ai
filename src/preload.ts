@@ -23,6 +23,10 @@ import {
 } from './shared/chat-contracts';
 import type { DesktopApi } from './shared/desktop-api';
 import {
+  attachmentChannels,
+  pickAttachmentsResultSchema,
+} from './shared/attachment-contracts';
+import {
   terminalApprovalDecisionSchema,
   terminalApprovalRequestSchema,
   terminalChannels,
@@ -113,6 +117,12 @@ const api: DesktopApi = {
           searchProviderChannels.save,
           saveSearchProviderInputSchema.parse(input),
         ),
+      ),
+  },
+  attachments: {
+    pickFiles: async () =>
+      pickAttachmentsResultSchema.parse(
+        await ipcRenderer.invoke(attachmentChannels.pickFiles),
       ),
   },
   terminal: {

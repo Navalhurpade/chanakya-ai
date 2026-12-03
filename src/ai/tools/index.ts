@@ -28,6 +28,7 @@ type ToolRegistryContext = {
   conversationId: string;
   signal: AbortSignal;
   requestApproval: ToolApprovalRequester;
+  internetEnabled: boolean;
 };
 
 type ToolDefinition = {
@@ -173,8 +174,10 @@ export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolR
   return Object.fromEntries(
     Object.entries(toolsRegistry)
       .filter(
-        ([, definition]) =>
-          definition.scopes.includes(scope) && definition.nodes.some((registeredNode) => registeredNode === node),
+        ([name, definition]) =>
+          definition.scopes.includes(scope) &&
+          definition.nodes.some((registeredNode) => registeredNode === node) &&
+          (context.internetEnabled || name !== 'search_web'),
       )
       .map(([name, definition]) => [name, definition.create(context)]),
   );

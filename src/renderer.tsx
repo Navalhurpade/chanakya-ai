@@ -31,6 +31,10 @@ import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  type AttachedFile,
+} from './shared/attachment-contracts';
 import type {
   SaveSearchProviderInput,
   SearchProviderSettings,
@@ -131,9 +135,12 @@ function getErrorMessage(error: unknown) {
 function getConversationTitle(conversation: { messages: ChatMessage[] } | undefined) {
   const firstUserMessage = conversation?.messages.find((message) => message.role === 'user');
   if (!firstUserMessage) return 'New conversation';
-  return firstUserMessage.content.length > 34
-    ? `${firstUserMessage.content.slice(0, 34).trim()}…`
-    : firstUserMessage.content;
+  const title =
+    firstUserMessage.content ||
+    firstUserMessage.attachments?.map((file) => file.name).join(', ') ||
+    '';
+  if (!title) return 'New conversation';
+  return title.length > 34 ? `${title.slice(0, 34).trim()}…` : title;
 }
 
 function App() {
@@ -145,6 +152,9 @@ function App() {
   const submitMessage = useChatStore((state) => state.submitMessage);
   const [searchTerm, setSearchTerm] = useState('');
   const [input, setInput] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [internetEnabled, setInternetEnabled] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
@@ -168,6 +178,9 @@ function App() {
   const selectedProviderId = activeConversation?.providerId ?? providerSettings.selectedProviderId;
   const selectedProvider = providerSettings.providers.find(
     (provider) => provider.id === selectedProviderId && provider.enabled,
+  );
+  const searchProviderReady = Boolean(
+    searchProviderSettings.enabled && searchProviderSettings.url,
   );
   const visibleConversations = useMemo(
     () =>
@@ -281,6 +294,14 @@ function App() {
       .catch((error: unknown) => {
         if (active) setSettingsError(getErrorMessage(error));
       });
+    window.chanakya.searchProvider
+      .get()
+      .then((settings) => {
+        if (active) setSearchProviderSettings(settings);
+      })
+      .catch((error: unknown) => {
+        if (active) setSettingsError(getErrorMessage(error));
+      });
     return () => {
       active = false;
     };
@@ -360,12 +381,15 @@ function App() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!input.trim() || activeRunRef.current) return;
+    if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current) return;
+    const messageAttachments = attachedFiles;
     const submitted = submitMessage(
       input,
       selectedProvider ? { id: selectedProvider.id, model: selectedProvider.model } : null,
+      messageAttachments,
     );
     setInput('');
+    setAttachedFiles([]);
     if (messageRef.current) messageRef.current.style.height = 'auto';
     if (!submitted || !selectedProvider) return;
 
@@ -386,18 +410,22 @@ function App() {
               (message.role === 'user' || message.role === 'assistant') &&
               message.status !== 'error' &&
               message.status !== 'cancelled' &&
-              message.content.length > 0,
+              (message.content.length > 0 || Boolean(message.attachments?.length)),
           )
           .map(
             (message): ChatPromptMessage => ({
               role: message.role === 'user' ? 'user' : 'assistant',
               content: message.content,
+              ...(message.attachments?.length
+                ? { attachments: message.attachments }
+                : {}),
             }),
           ) ?? [];
       await window.chanakya.chat.sendMessage({
         ...run,
         mode: chatMode,
         providerId: selectedProvider.id,
+        internetEnabled,
         messages,
       });
     } catch (error) {
@@ -406,6 +434,25 @@ function App() {
         activeRunRef.current = null;
         setActiveRun(null);
       }
+    }
+  }
+
+  async function selectAttachments() {
+    setAttachmentsLoading(true);
+    try {
+      const selected = await window.chanakya.attachments.pickFiles();
+      const remaining = MAX_ATTACHMENTS_PER_MESSAGE - attachedFiles.length;
+      if (selected.length > remaining) {
+        setToast(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files to a message.`);
+      }
+      setAttachedFiles((current) => [
+        ...current,
+        ...selected.slice(0, Math.max(remaining, 0)),
+      ]);
+    } catch (error) {
+      setToast(getErrorMessage(error));
+    } finally {
+      setAttachmentsLoading(false);
     }
   }
 
@@ -560,6 +607,31 @@ function App() {
               onChange={handleInput}
               onKeyDown={handleInputKeyDown}
             />
+            {(attachedFiles.length > 0 || attachmentsLoading) && (
+              <div className="pending-attachments" aria-live="polite">
+                {attachedFiles.map((file, index) => (
+                  <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
+                    <Paperclip size={12} />
+                    <span>
+                      {file.name}
+                      {file.truncated ? ' · text truncated' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() =>
+                        setAttachedFiles((current) =>
+                          current.filter((_, fileIndex) => fileIndex !== index),
+                        )
+                      }
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                {attachmentsLoading && <span className="attachment-processing">Processing documents…</span>}
+              </div>
+            )}
             <div className="composer-bottom">
               <div className="composer-tools">
                 <button
@@ -603,10 +675,35 @@ function App() {
                     </button>
                   </div>
                 )}
-                <button type="button" className="composer-tool" aria-label="Attach a file" title="Attach a file">
+                <button
+                  type="button"
+                  className="composer-tool"
+                  aria-label="Attach files"
+                  title="Attach documents"
+                  disabled={
+                    attachmentsLoading ||
+                    activeRun !== null ||
+                    attachedFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE
+                  }
+                  onClick={() => void selectAttachments()}
+                >
                   <Paperclip size={16} />
                 </button>
-                <button type="button" className="composer-tool" aria-label="Web search" title="Web search">
+                <button
+                  type="button"
+                  className={`composer-tool${internetEnabled ? ' active' : ''}`}
+                  aria-label="Web search"
+                  aria-pressed={internetEnabled}
+                  title={
+                    searchProviderReady
+                      ? internetEnabled
+                        ? 'Web search enabled for the next message'
+                        : 'Enable web search for the next message'
+                      : 'Configure and enable a search provider in Settings first'
+                  }
+                  disabled={!searchProviderReady}
+                  onClick={() => setInternetEnabled((enabled) => !enabled)}
+                >
                   <Globe size={16} />
                 </button>
                 <span className="tool-divider" />
@@ -686,7 +783,10 @@ function App() {
           onClose={() => setSettingsOpen(false)}
           onSelectTab={setSettingsTab}
           onSettingsChange={setProviderSettings}
-          onSearchSettingsChange={setSearchProviderSettings}
+          onSearchSettingsChange={(settings) => {
+            setSearchProviderSettings(settings);
+            if (!settings.enabled) setInternetEnabled(false);
+          }}
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
       )}
@@ -791,7 +891,22 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
           <div className="message-meta">
             You <span>Just now</span>
           </div>
-          <MarkdownContent content={message.content} className="user-markdown" />
+          {message.attachments && message.attachments.length > 0 && (
+            <div className="message-attachments" aria-label="Attached documents">
+              {message.attachments.map((file, index) => (
+                <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
+                  <Paperclip size={12} />
+                  <span>
+                    {file.name}
+                    {file.truncated ? ' · text truncated' : ''}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+          {message.content && (
+            <MarkdownContent content={message.content} className="user-markdown" />
+          )}
         </div>
       </article>
     );

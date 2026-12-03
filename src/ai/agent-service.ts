@@ -108,6 +108,7 @@ export function createAgentService(
       const provider = await loadProvider(input.providerId);
       await generate(input.messages, provider, {
         mode: input.mode,
+        internetEnabled: input.internetEnabled,
         signal: controller.signal,
         runId: input.runId,
         conversationId: input.conversationId,

@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AgentStage, ToolActivity } from '../shared/chat-contracts';
+import type { AttachedFile } from '../shared/attachment-contracts';
 
 export type ChatMessage = {
   id?: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  attachments?: AttachedFile[];
   status?: 'streaming' | 'complete' | 'error' | 'cancelled';
   error?: string;
   agentStage?: AgentStage;
@@ -34,6 +36,7 @@ type ChatStore = {
   submitMessage: (
     content: string,
     provider: SelectedProvider | null,
+    attachments?: AttachedFile[],
   ) => { conversationId: string; assistantMessageId: string } | null;
   appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
   setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
@@ -77,14 +80,14 @@ export const useChatStore = create<ChatStore>()(
               : conversation,
           ),
         })),
-      submitMessage: (content, provider) => {
+      submitMessage: (content, provider, attachments = []) => {
         let result: {
           conversationId: string;
           assistantMessageId: string;
         } | null = null;
         set((state) => {
           const text = content.trim();
-          if (!text) return state;
+          if (!text && attachments.length === 0) return state;
 
           const id = state.activeId ?? crypto.randomUUID();
           const assistantMessageId = crypto.randomUUID();
@@ -99,7 +102,12 @@ export const useChatStore = create<ChatStore>()(
             ...(provider ? { providerId: provider.id, model: provider.model } : {}),
             messages: [
               ...current.messages,
-              { id: crypto.randomUUID(), role: 'user', content: text },
+              {
+                id: crypto.randomUUID(),
+                role: 'user',
+                content: text,
+                ...(attachments.length ? { attachments } : {}),
+              },
               {
                 id: assistantMessageId,
                 role: 'assistant',

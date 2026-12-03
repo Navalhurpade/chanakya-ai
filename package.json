@@ -51,6 +51,7 @@
     "electron-squirrel-startup": "^1.0.1",
     "langsmith": "^0.14.0",
     "lucide-react": "^1.77.0",
+    "officeparser": "^8.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  attachedFileSchema,
+} from './attachment-contracts';
 
 export const chatChannels = {
   sendMessage: 'chat:send-message',
@@ -12,6 +16,14 @@ export const chatModeSchema = z.union([z.literal('quick-assist'), z.literal('age
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   content: z.string().max(200_000),
+  attachments: z.array(attachedFileSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+}).superRefine(({ content, attachments }, context) => {
+  if (!content.trim() && !attachments?.length) {
+    context.addIssue({
+      code: 'custom',
+      message: 'A message must include text or at least one attachment.',
+    });
+  }
 });
 
 const conversationIdSchema = z.string().min(1).max(128);
@@ -23,10 +35,21 @@ export const sendMessageInputSchema = z
     conversationId: conversationIdSchema,
     assistantMessageId: z.string().uuid(),
     providerId: z.string().uuid(),
+    internetEnabled: z.boolean(),
     messages: z.array(messageSchema).min(1).max(100),
   })
   .superRefine(({ messages }, context) => {
-    const totalCharacters = messages.reduce((total, message) => total + message.content.length, 0);
+    const totalCharacters = messages.reduce(
+      (total, message) =>
+        total +
+        message.content.length +
+        (message.attachments ?? []).reduce(
+          (attachmentTotal, attachment) =>
+            attachmentTotal + attachment.name.length + attachment.content.length,
+          0,
+        ),
+      0,
+    );
     if (totalCharacters > 1_000_000) {
       context.addIssue({
         code: 'custom',

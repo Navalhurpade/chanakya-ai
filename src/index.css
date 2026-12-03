@@ -683,6 +683,70 @@ kbd {
   color: #c9d5cd;
   background: rgba(255, 255, 255, 0.055);
 }
+.composer-tool.active {
+  color: #8fe6ae;
+  background: rgba(40, 215, 141, 0.12);
+}
+.composer-tool:disabled {
+  color: #566159;
+  cursor: not-allowed;
+}
+.pending-attachments,
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pending-attachments {
+  padding: 3px 0 9px;
+}
+.message-attachments {
+  margin-bottom: 8px;
+}
+.attachment-chip {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid rgba(218, 239, 226, 0.1);
+  border-radius: 6px;
+  color: #9bab9f;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 9px;
+}
+.attachment-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-chip > svg {
+  flex: 0 0 auto;
+  color: #819087;
+}
+.attachment-chip button {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: #89968e;
+  background: transparent;
+  cursor: pointer;
+}
+.attachment-chip button:hover {
+  color: #e5a89a;
+  background: rgba(255, 255, 255, 0.06);
+}
+.attachment-processing {
+  align-self: center;
+  color: #7d8b82;
+  font-size: 9px;
+}
 .tool-divider {
   width: 1px;
   height: 16px;

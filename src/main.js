@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
 import { createAgentService } from './ai/agent-service';
+import { registerAttachmentIpc } from './main/attachment-ipc';
 import { registerChatIpc } from './main/chat-ipc';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
 import {
@@ -87,6 +88,7 @@ app.whenReady().then(() => {
   );
   registerProviderIpc(isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
+  registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
   createWindow();
