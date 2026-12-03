@@ -86,11 +86,20 @@ export const toolActivitySchema = z.object({
   error: z.string().max(2_000).optional(),
 });
 
+export const modelInfoSchema = z.object({
+  model: z.string().min(1).max(160),
+  routedVia: z.string().max(256).optional(),
+});
+
 export const agentEventSchema = z.discriminatedUnion('type', [
   eventBaseSchema.extend({ type: z.literal('message-started') }),
   eventBaseSchema.extend({
     type: z.literal('text-delta'),
     delta: z.string().max(20_000),
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('model-info'),
+    modelInfo: modelInfoSchema,
   }),
   eventBaseSchema.extend({
     type: z.literal('agent-stage'),
@@ -132,6 +141,7 @@ export type ChatMode = z.infer<typeof chatModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentStage = z.infer<typeof agentStageSchema>;
 export type ToolActivity = z.infer<typeof toolActivitySchema>;
+export type ModelInfo = z.infer<typeof modelInfoSchema>;
 export type ChatPromptMessage = z.infer<typeof messageSchema>;
 export type ToolApprovalDecisionInput = z.infer<typeof toolApprovalDecisionSchema>;
 export type ToolApprovalRequest = Extract<AgentEvent, { type: 'tool-approval-requested' }>;

@@ -1,12 +1,19 @@
 import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
 import { NODES } from '../../shared/chat-contracts';
-import type { ToolApprovalRequester, ToolRuntime } from '../../shared/tools-contracts';
+import type {
+  ToolApprovalRequester,
+  ToolRuntime,
+} from '../../shared/tools-contracts';
 import {
   environmentToolInputSchema,
   environmentToolOutputSchema,
 } from './environment.tool';
 import { searchToolInputSchema, searchToolOutputSchema } from './search.tool';
+import {
+  scrapeWebToolInputSchema,
+  scrapeWebToolOutputSchema,
+} from './web-scraper.tool';
 import {
   editFileToolInputSchema,
   editFileToolOutputSchema,
@@ -17,7 +24,11 @@ import {
   writeFileToolInputSchema,
   writeFileToolOutputSchema,
 } from './file.tool';
-import { createTerminalTool, terminalToolInputSchema, terminalToolOutputSchema } from './terminal.tool';
+import {
+  createTerminalTool,
+  terminalToolInputSchema,
+  terminalToolOutputSchema,
+} from './terminal.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -34,6 +45,7 @@ type ToolRegistryContext = {
 type ToolDefinition = {
   scopes: readonly ToolScope[];
   nodes: readonly ToolNode[];
+  requiresInternet?: boolean;
   create: (context: ToolRegistryContext) => ToolSet[string];
 };
 
@@ -54,7 +66,10 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.quickAssist, NODES.executor],
     create: (context: ToolRegistryContext) => {
-      const terminalRuntime = createTerminalTool(context.runtime, context.requestApproval);
+      const terminalRuntime = createTerminalTool(
+        context.runtime,
+        context.requestApproval,
+      );
 
       return tool({
         description:
@@ -82,12 +97,26 @@ const toolsRegistry = {
   search_web: {
     scopes: ['chat'],
     nodes: [NODES.quickAssist, NODES.executor],
+    requiresInternet: true,
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'search_web',
         'Search the configured web search provider for current information. Use this for recent or time-sensitive facts and summarize results with their source URLs. Do not use it for tasks that do not need external information.',
         searchToolInputSchema,
         searchToolOutputSchema,
+        context,
+      ),
+  },
+  scrape_web: {
+    scopes: ['chat'],
+    nodes: [NODES.quickAssist, NODES.executor],
+    requiresInternet: true,
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'scrape_web',
+        'Extract readable Markdown from a web page and optionally crawl same-domain links. Defaults to one page; request more only when needed, up to five. Use this when you need page content, not just search results.',
+        scrapeWebToolInputSchema,
+        scrapeWebToolOutputSchema,
         context,
       ),
   },
@@ -170,14 +199,20 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
   });
 }
 
-export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolRegistryContext): ToolSet {
+export function getToolsForNode(
+  scope: ToolScope,
+  node: ToolNode,
+  context: ToolRegistryContext,
+): ToolSet {
   return Object.fromEntries(
     Object.entries(toolsRegistry)
       .filter(
-        ([name, definition]) =>
+        ([, definition]) =>
           definition.scopes.includes(scope) &&
           definition.nodes.some((registeredNode) => registeredNode === node) &&
-          (context.internetEnabled || name !== 'search_web'),
+          (context.internetEnabled ||
+            !('requiresInternet' in definition) ||
+            !definition.requiresInternet),
       )
       .map(([name, definition]) => [name, definition.create(context)]),
   );

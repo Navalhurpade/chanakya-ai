@@ -51,6 +51,26 @@ function isPrivateOrLocalHost(hostname: string) {
   );
 }
 
+export function validatePublicWebPageUrl(rawUrl: string) {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error('Enter a valid webpage URL.');
+  }
+
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('Webpage URLs must use HTTP or HTTPS.');
+  }
+  if (url.username || url.password) {
+    throw new Error('Webpage URLs cannot contain credentials.');
+  }
+  if (isPrivateOrLocalHost(url.hostname)) {
+    throw new Error('Local and private network URLs cannot be scraped.');
+  }
+  return url.toString();
+}
+
 export function validateHttpEndpoint(
   rawUrl: string | undefined,
   allowPrivateNetwork: boolean,

@@ -10,6 +10,10 @@ import {
   executeSearchRequest,
   searchToolInputSchema,
 } from '../ai/tools/search.tool';
+import {
+  crawlToMarkdown,
+  scrapeWebToolInputSchema,
+} from '../ai/tools/web-scraper.tool';
 import type { DesktopTerminalRuntime } from './terminal-runtime';
 import { executeFileTool } from './file-runtime';
 
@@ -40,6 +44,16 @@ export function createDesktopToolRuntime(
             input,
             context.signal,
           ),
+        };
+      }
+      if (invocation.name === 'scrape_web') {
+        const input = scrapeWebToolInputSchema.parse(invocation.input);
+        return {
+          output: await crawlToMarkdown(input.url, {
+            maxPages: input.max_pages,
+            excludePaths: input.exclude_paths,
+            signal: context.signal,
+          }),
         };
       }
       return executeFileTool(invocation, context);

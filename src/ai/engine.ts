@@ -4,6 +4,7 @@ import {
   type AgentStage,
   type ChatMode,
   type ChatPromptMessage,
+  type ModelInfo,
   type ToolActivity,
   type ToolApprovalRequest,
 } from '../shared/chat-contracts';
@@ -31,6 +32,7 @@ export type GenerateResponseOptions = {
   onTextDelta: (delta: string) => void;
   onAgentStage: (stage: AgentStage) => void;
   onAgentPlan: (plan: string) => void;
+  onModelInfo: (modelInfo: ModelInfo) => void;
   onToolActivity: (activity: ToolActivity) => void;
   toolRuntime: ToolRuntime;
   requestToolApproval: (
@@ -118,6 +120,21 @@ export async function generateModelResponse(
         throw part.error;
     }
   }
+  const responseMetadata = await result.response;
+  const bodyModel =
+    responseMetadata.body &&
+    typeof responseMetadata.body === 'object' &&
+    'model' in responseMetadata.body &&
+    typeof responseMetadata.body.model === 'string'
+      ? responseMetadata.body.model
+      : undefined;
+  const routedVia = Object.entries(responseMetadata.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === 'x-routed-via',
+  )?.[1];
+  options.onModelInfo({
+    model: (bodyModel || responseMetadata.modelId || provider.model).slice(0, 160),
+    ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
+  });
   return response;
 }
 

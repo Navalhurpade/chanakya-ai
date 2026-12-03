@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AgentStage, ToolActivity } from '../shared/chat-contracts';
+import type { AgentStage, ModelInfo, ToolActivity } from '../shared/chat-contracts';
 import type { AttachedFile } from '../shared/attachment-contracts';
 
 export type ChatMessage = {
@@ -12,6 +12,7 @@ export type ChatMessage = {
   error?: string;
   agentStage?: AgentStage;
   plan?: string;
+  modelInfo?: ModelInfo;
   toolActivities?: ToolActivity[];
 };
 
@@ -41,6 +42,7 @@ type ChatStore = {
   appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
   setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
   setAssistantPlan: (conversationId: string, messageId: string, plan: string) => void;
+  setAssistantModelInfo: (conversationId: string, messageId: string, modelInfo: ModelInfo) => void;
   upsertAssistantToolActivity: (conversationId: string, messageId: string, activity: ToolActivity) => void;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
   failAssistantMessage: (conversationId: string, messageId: string, error: string) => void;
@@ -166,6 +168,19 @@ export const useChatStore = create<ChatStore>()(
                   ...conversation,
                   messages: conversation.messages.map((message) =>
                     message.id === messageId ? { ...message, plan } : message,
+                  ),
+                }
+              : conversation,
+          ),
+        })),
+      setAssistantModelInfo: (conversationId, messageId, modelInfo) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) =>
+                    message.id === messageId ? { ...message, modelInfo } : message,
                   ),
                 }
               : conversation,

@@ -245,6 +245,9 @@ function App() {
         case 'text-delta':
           store.appendAssistantDelta(event.conversationId, event.assistantMessageId, event.delta);
           break;
+        case 'model-info':
+          store.setAssistantModelInfo(event.conversationId, event.assistantMessageId, event.modelInfo);
+          break;
         case 'agent-stage':
           store.setAssistantAgentStage(event.conversationId, event.assistantMessageId, event.stage);
           break;
@@ -920,32 +923,40 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
       <div className="message-content">
         <div className="message-meta">
           Chanakya
-          {message.agentStage && (
+          {(message.agentStage || message.status === 'streaming') && (
             <span className={`agent-stage-label ${message.status ?? ''}`}>
-              {getAgentStageLabel(message.agentStage, message.status)}
+              {message.agentStage
+                ? getAgentStageLabel(message.agentStage, message.status)
+                : getCurrentActivityLabel(message)}
             </span>
           )}
-          {message.status === 'streaming' && !message.agentStage && <span className="streaming-label">Generating</span>}
+          {message.modelInfo && (
+            <span
+              className="model-info-label"
+              title={`Model: ${message.modelInfo.model}${message.modelInfo.routedVia ? ` · Routed via: ${message.modelInfo.routedVia}` : ''}`}
+            >
+              {message.modelInfo.routedVia ?? message.modelInfo.model}
+            </span>
+          )}
         </div>
         {message.plan && (
-          <section className="agent-plan">
-            <div className="agent-panel-heading">
+          <details className="agent-plan">
+            <summary>
               <strong>Plan</strong>
-              <span>Generated</span>
-            </div>
+              <span>{message.status === 'streaming' ? 'View steps' : 'Ready'}</span>
+            </summary>
             <MarkdownContent content={message.plan} className="agent-plan-content" />
-          </section>
+          </details>
         )}
         {message.toolActivities && message.toolActivities.length > 0 && (
           <section className="tool-activity-list" aria-label="Agent tool activity">
-            <div className="tool-activity-heading">Activity</div>
             {message.toolActivities.map((activity) => (
               <details
                 className="tool-activity"
                 key={activity.toolCallId}
               >
                 <summary>
-                  <span className="tool-activity-name">{activity.toolName}</span>
+                  <span className="tool-activity-name">{getToolActivityLabel(activity)}</span>
                   <span className={`tool-status ${activity.status}`}>{getToolStatusLabel(activity.status)}</span>
                 </summary>
                 <div className="tool-activity-content">
@@ -968,27 +979,13 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
             ))}
           </section>
         )}
-        {message.agentStage ? (
-          <section className="agent-summary">
-            <div className="agent-panel-heading">
-              <strong>Final summary</strong>
-              <span>{message.status === 'complete' ? 'Complete' : message.status === 'error' ? 'Stopped' : 'In progress'}</span>
-            </div>
-            {message.content ? (
-              <MarkdownContent content={message.content} className="assistant-text" />
-            ) : message.status === 'streaming' ? (
-              <div className="agent-summary-pending">The agent will summarize its work here.</div>
-            ) : null}
-          </section>
-        ) : (
-          message.content && <MarkdownContent content={message.content} className="assistant-text" />
-        )}
-        {message.status === 'streaming' && !message.content && !message.agentStage && (
+        {message.content && <MarkdownContent content={message.content} className="assistant-text" />}
+        {message.status === 'streaming' && !message.content && (
           <div className="streaming-indicator">
             <span />
             <span />
             <span />
-            <small>Thinking</small>
+            <small>{getCurrentActivityLabel(message)}</small>
           </div>
         )}
         {message.status === 'error' && (
@@ -1017,16 +1014,45 @@ function MarkdownContent({ content, className }: { content: string; className: s
 }
 
 function getAgentStageLabel(stage: AgentStage, status: ChatMessage['status']): string {
-  if (status === 'complete') return 'Complete';
+  if (status === 'complete') return stage === 'summarizing' ? 'Done · summarized' : 'Done';
   if (status === 'error') return 'Stopped';
   if (status === 'cancelled') return 'Cancelled';
   switch (stage) {
     case 'planning':
-      return 'Generating plan';
+      return 'Planning';
     case 'executing':
-      return 'Executing plan';
+      return 'Working';
     case 'summarizing':
-      return 'Writing final summary';
+      return 'Summarizing';
+  }
+}
+
+function getCurrentActivityLabel(message: ChatMessage): string {
+  const runningActivity = [...(message.toolActivities ?? [])].reverse().find((activity) =>
+    activity.status === 'running' || activity.status === 'awaiting-approval',
+  );
+  if (runningActivity) return getToolActivityLabel(runningActivity);
+  if (message.agentStage) return getAgentStageLabel(message.agentStage, message.status);
+  return 'Thinking';
+}
+
+function getToolActivityLabel(activity: NonNullable<ChatMessage['toolActivities']>[number]): string {
+  switch (activity.toolName) {
+    case 'search_web':
+      return activity.status === 'complete' ? 'Searched online' : 'Searching online';
+    case 'read_file':
+      return activity.status === 'complete' ? 'Read file' : 'Reading file';
+    case 'write_file':
+    case 'edit_file':
+      return activity.status === 'complete' ? 'Updated file' : 'Writing file';
+    case 'list_files':
+      return activity.status === 'complete' ? 'Reviewed files' : 'Reviewing files';
+    case 'get_environment':
+      return activity.status === 'complete' ? 'Checked environment' : 'Checking environment';
+    case 'terminal':
+      return activity.status === 'complete' ? 'Ran command' : 'Running command';
+    default:
+      return activity.toolName.replaceAll('_', ' ');
   }
 }
 
