@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AgentStage, ModelInfo, ToolActivity } from '../shared/chat-contracts';
+import type {
+  AgentStage,
+  ModelInfo,
+  ToolActivity,
+  ToolPermissionMode,
+} from '../shared/chat-contracts';
 import type { AttachedFile } from '../shared/attachment-contracts';
 
 export type ChatMessage = {
@@ -20,6 +25,7 @@ export type Conversation = {
   id: string;
   model: string | null;
   providerId?: string;
+  toolPermissionMode?: ToolPermissionMode;
   messages: ChatMessage[];
 };
 
@@ -34,10 +40,15 @@ type ChatStore = {
   startNewConversation: () => void;
   selectConversation: (id: string) => void;
   setConversationProvider: (conversationId: string, provider: SelectedProvider) => void;
+  setConversationToolPermissionMode: (
+    conversationId: string,
+    mode: ToolPermissionMode,
+  ) => void;
   submitMessage: (
     content: string,
     provider: SelectedProvider | null,
     attachments?: AttachedFile[],
+    toolPermissionMode?: ToolPermissionMode,
   ) => { conversationId: string; assistantMessageId: string } | null;
   appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
   setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
@@ -82,7 +93,20 @@ export const useChatStore = create<ChatStore>()(
               : conversation,
           ),
         })),
-      submitMessage: (content, provider, attachments = []) => {
+      setConversationToolPermissionMode: (conversationId, toolPermissionMode) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, toolPermissionMode }
+              : conversation,
+          ),
+        })),
+      submitMessage: (
+        content,
+        provider,
+        attachments = [],
+        toolPermissionMode = 'ask',
+      ) => {
         let result: {
           conversationId: string;
           assistantMessageId: string;
@@ -102,6 +126,7 @@ export const useChatStore = create<ChatStore>()(
           const nextConversation: Conversation = {
             ...current,
             ...(provider ? { providerId: provider.id, model: provider.model } : {}),
+            toolPermissionMode,
             messages: [
               ...current.messages,
               {

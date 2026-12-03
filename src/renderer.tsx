@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Eye,
   Globe,
   MessageCircle,
   MoreHorizontal,
@@ -12,6 +13,7 @@ import {
   Search,
   Send,
   Settings,
+  Shield,
   Square,
   Sparkles,
   X,
@@ -45,6 +47,7 @@ import {
   type AgentEvent,
   type ChatMode,
   type ChatPromptMessage,
+  type ToolPermissionMode,
   type ToolApprovalRequest,
 } from './shared/chat-contracts';
 import type { TerminalApprovalRequest } from './shared/terminal-contracts';
@@ -155,6 +158,8 @@ function App() {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   const [internetEnabled, setInternetEnabled] = useState(false);
+  const [draftPermissionMode, setDraftPermissionMode] =
+    useState<ToolPermissionMode>('ask');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
@@ -164,6 +169,7 @@ function App() {
   const [settingsError, setSettingsError] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>('quick-assist');
   const [toast, setToast] = useState('');
   const [activeRun, setActiveRun] = useState<ActiveChatRun | null>(null);
@@ -175,6 +181,9 @@ function App() {
   const activeRunRef = useRef<ActiveChatRun | null>(null);
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeId);
+  const toolPermissionMode = activeConversation
+    ? (activeConversation.toolPermissionMode ?? 'ask')
+    : draftPermissionMode;
   const selectedProviderId = activeConversation?.providerId ?? providerSettings.selectedProviderId;
   const selectedProvider = providerSettings.providers.find(
     (provider) => provider.id === selectedProviderId && provider.enabled,
@@ -215,6 +224,8 @@ function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         startNewConversation();
+        setDraftPermissionMode('ask');
+        setPermissionMenuOpen(false);
         messageRef.current?.focus();
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
@@ -348,6 +359,17 @@ function App() {
     }
   }
 
+  function selectToolPermissionMode(mode: ToolPermissionMode) {
+    if (activeId && activeConversation) {
+      useChatStore
+        .getState()
+        .setConversationToolPermissionMode(activeId, mode);
+    } else {
+      setDraftPermissionMode(mode);
+    }
+    setPermissionMenuOpen(false);
+  }
+
   async function showSettings() {
     setSettingsOpen(true);
     setSettingsLoading(true);
@@ -390,6 +412,7 @@ function App() {
       input,
       selectedProvider ? { id: selectedProvider.id, model: selectedProvider.model } : null,
       messageAttachments,
+      toolPermissionMode,
     );
     setInput('');
     setAttachedFiles([]);
@@ -429,6 +452,7 @@ function App() {
         mode: chatMode,
         providerId: selectedProvider.id,
         internetEnabled,
+        toolPermissionMode,
         messages,
       });
     } catch (error) {
@@ -502,6 +526,8 @@ function App() {
           className="new-chat-button"
           onClick={() => {
             startNewConversation();
+            setDraftPermissionMode('ask');
+            setPermissionMenuOpen(false);
             messageRef.current?.focus();
           }}
         >
@@ -635,12 +661,63 @@ function App() {
                 {attachmentsLoading && <span className="attachment-processing">Processing documents…</span>}
               </div>
             )}
+            {pendingApproval && (
+              <section
+                className="composer-approval"
+                role="region"
+                aria-label="Pending tool approval"
+                aria-live="polite"
+              >
+                <div className="composer-approval-heading">
+                  <strong>
+                    Approval required ·{' '}
+                    {pendingApproval.source === 'chat'
+                      ? pendingApproval.request.toolName
+                      : 'terminal'}
+                  </strong>
+                  <span>Review this action before it runs.</span>
+                </div>
+                <pre>
+                  {pendingApproval.source === 'chat'
+                    ? pendingApproval.request.details
+                    : JSON.stringify(
+                        {
+                          workingDirectory:
+                            pendingApproval.request.workingDirectory,
+                          command: pendingApproval.request.command,
+                        },
+                        null,
+                        2,
+                      )}
+                </pre>
+                <div className="composer-approval-actions">
+                  <button
+                    type="button"
+                    className="approval-deny"
+                    onClick={() => void decideToolApproval('deny')}
+                  >
+                    Deny
+                  </button>
+                  <button
+                    type="button"
+                    className="approval-approve"
+                    onClick={() => void decideToolApproval('approve')}
+                  >
+                    Approve once
+                  </button>
+                </div>
+              </section>
+            )}
             <div className="composer-bottom">
               <div className="composer-tools">
                 <button
                   type="button"
                   className="mode-picker"
-                  onClick={() => setModeMenuOpen((open) => !open)}
+                  onClick={() => {
+                    setModeMenuOpen((open) => !open);
+                    setPermissionMenuOpen(false);
+                    setModelMenuOpen(false);
+                  }}
                   aria-haspopup="menu"
                   aria-expanded={modeMenuOpen}
                 >
@@ -680,6 +757,69 @@ function App() {
                 )}
                 <button
                   type="button"
+                  className={`permission-picker mode-picker${toolPermissionMode === 'read-only' ? ' read-only' : ''}`}
+                  onClick={() => {
+                    setPermissionMenuOpen((open) => !open);
+                    setModeMenuOpen(false);
+                    setModelMenuOpen(false);
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={permissionMenuOpen}
+                  aria-label="Tool permissions"
+                  title="Choose which actions the agent can take"
+                >
+                  {toolPermissionMode === 'read-only' ? (
+                    <Eye size={13} />
+                  ) : (
+                    <Shield size={13} />
+                  )}
+                  <span>
+                    {toolPermissionMode === 'allow-conversation'
+                      ? 'Allow'
+                      : toolPermissionMode === 'read-only'
+                        ? 'Read-only'
+                        : 'Ask'}
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+                {permissionMenuOpen && (
+                  <div className="permission-dropdown" role="menu">
+                    <button
+                      type="button"
+                      className={`mode-option permission-option${toolPermissionMode === 'ask' ? ' active' : ''}`}
+                      role="menuitemradio"
+                      aria-checked={toolPermissionMode === 'ask'}
+                      onClick={() => selectToolPermissionMode('ask')}
+                    >
+                      <span>Ask before actions</span>
+                      <small>Approve each command or file change</small>
+                    </button>
+                    <button
+                      type="button"
+                      className={`mode-option permission-option${toolPermissionMode === 'allow-conversation' ? ' active' : ''}`}
+                      role="menuitemradio"
+                      aria-checked={toolPermissionMode === 'allow-conversation'}
+                      onClick={() =>
+                        selectToolPermissionMode('allow-conversation')
+                      }
+                    >
+                      <span>Allow for this conversation</span>
+                      <small>Skip action approvals in this chat</small>
+                    </button>
+                    <button
+                      type="button"
+                      className={`mode-option permission-option${toolPermissionMode === 'read-only' ? ' active' : ''}`}
+                      role="menuitemradio"
+                      aria-checked={toolPermissionMode === 'read-only'}
+                      onClick={() => selectToolPermissionMode('read-only')}
+                    >
+                      <span>Read-only</span>
+                      <small>Disable commands and file changes</small>
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
                   className="composer-tool"
                   aria-label="Attach files"
                   title="Attach documents"
@@ -713,7 +853,11 @@ function App() {
                 <button
                   type="button"
                   className="model-picker"
-                  onClick={() => setModelMenuOpen((open) => !open)}
+                  onClick={() => {
+                    setModelMenuOpen((open) => !open);
+                    setModeMenuOpen(false);
+                    setPermissionMenuOpen(false);
+                  }}
                   aria-expanded={modelMenuOpen}
                 >
                   <Circle className={`model-dot${selectedProvider ? ' selected' : ''}`} size={8} />
@@ -792,41 +936,6 @@ function App() {
           }}
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
-      )}
-      {pendingApproval && (
-        <div className="terminal-approval-backdrop" role="presentation">
-          <div
-            className="terminal-approval-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Approve terminal command"
-          >
-            <div className="terminal-approval-heading">
-              <strong>Allow terminal command?</strong>
-              <span>Commands run with your user permissions.</span>
-            </div>
-            <dl className="terminal-approval-details">
-              <div>
-                <dt>Working directory</dt>
-                <dd>{pendingApproval.request.workingDirectory}</dd>
-              </div>
-              <div>
-                <dt>Command</dt>
-                <dd>
-                  <code>{pendingApproval.request.command}</code>
-                </dd>
-              </div>
-            </dl>
-            <div className="terminal-approval-actions">
-              <button type="button" className="terminal-deny" onClick={() => void decideToolApproval('deny')}>
-                Deny
-              </button>
-              <button type="button" className="terminal-approve" onClick={() => void decideToolApproval('approve')}>
-                Approve
-              </button>
-            </div>
-          </div>
-        </div>
       )}
       <div className={`toast${toast ? ' visible' : ''}`} role="status">
         {toast}

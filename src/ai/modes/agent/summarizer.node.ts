@@ -8,7 +8,7 @@ const SUMMARIZER_SYSTEM_PROMPT = (
   state: typeof aiState.State,
   environmentContext: string,
 ) =>
-  `Give the user the direct answer in a few concise sentences. Include only verified findings, and mention a blocker only if the task could not be completed. Do not repeat the plan or ask the user a question.\n\n${environmentContext}\n\nPlan:\n${state.plan}`;
+  `Give the user the direct answer in a few concise sentences. Include only findings supported by the conversation and completed tool results; never claim an action succeeded unless its result confirms it. Mention a blocker only if the task could not be completed. Do not invoke tools, repeat the plan, or ask the user a question.\n\n${environmentContext}\n\nPlan:\n${state.plan}`;
 
 export function createSummarizerNode(
   provider: StoredProvider,

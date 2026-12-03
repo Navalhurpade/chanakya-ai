@@ -5,12 +5,17 @@ import {
   type ChatMode,
   type ChatPromptMessage,
   type ModelInfo,
+  type ToolPermissionMode,
   type ToolActivity,
-  type ToolApprovalRequest,
 } from '../shared/chat-contracts';
 import type { StoredProvider } from '../shared/provider-contracts';
 import { getLanguageModel } from '../model-manager';
-import type { ToolApprovalDecision, ToolExecutionContext, ToolRuntime } from '../shared/tools-contracts';
+import type {
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+  ToolExecutionContext,
+  ToolRuntime,
+} from '../shared/tools-contracts';
 import { runAgent } from './modes/agent/agent.node';
 import { runQuickAssist } from './modes/quick-asist/react.node';
 import { getToolsForNode, type ToolNode } from './tools';
@@ -26,6 +31,7 @@ registerTelemetry(
 export type GenerateResponseOptions = {
   mode: ChatMode;
   internetEnabled: boolean;
+  toolPermissionMode: ToolPermissionMode;
   signal: AbortSignal;
   runId: string;
   conversationId: string;
@@ -36,7 +42,7 @@ export type GenerateResponseOptions = {
   onToolActivity: (activity: ToolActivity) => void;
   toolRuntime: ToolRuntime;
   requestToolApproval: (
-    request: Omit<ToolApprovalRequest, 'type' | 'assistantMessageId'>,
+    request: ToolApprovalRequest,
     context: ToolExecutionContext,
   ) => Promise<ToolApprovalDecision>;
 };
@@ -69,6 +75,7 @@ export async function generateModelResponse(
     signal: options.signal,
     requestApproval: options.requestToolApproval,
     internetEnabled: options.internetEnabled,
+    toolPermissionMode: options.toolPermissionMode,
   });
   const promptMessages =
     provider.kind === 'google'

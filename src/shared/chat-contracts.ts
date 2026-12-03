@@ -12,6 +12,11 @@ export const chatChannels = {
 } as const;
 
 export const chatModeSchema = z.union([z.literal('quick-assist'), z.literal('agent')]);
+export const toolPermissionModeSchema = z.enum([
+  'ask',
+  'allow-conversation',
+  'read-only',
+]);
 
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -36,6 +41,7 @@ export const sendMessageInputSchema = z
     assistantMessageId: z.string().uuid(),
     providerId: z.string().uuid(),
     internetEnabled: z.boolean(),
+    toolPermissionMode: toolPermissionModeSchema.default('ask'),
     messages: z.array(messageSchema).min(1).max(100),
   })
   .superRefine(({ messages }, context) => {
@@ -117,8 +123,7 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     type: z.literal('tool-approval-requested'),
     approvalId: z.string().min(1).max(256),
     toolName: z.string().min(1).max(128),
-    command: z.string().min(1).max(100_000),
-    workingDirectory: z.string().min(1).max(4096),
+    details: z.string().min(1).max(48_000),
   }),
   eventBaseSchema.extend({ type: z.literal('message-completed') }),
   eventBaseSchema.extend({
@@ -138,6 +143,7 @@ export const cancelledChatRunSchema = z.object({
 
 export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
 export type ChatMode = z.infer<typeof chatModeSchema>;
+export type ToolPermissionMode = z.infer<typeof toolPermissionModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentStage = z.infer<typeof agentStageSchema>;
 export type ToolActivity = z.infer<typeof toolActivitySchema>;

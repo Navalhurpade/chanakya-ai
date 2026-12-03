@@ -1,7 +1,11 @@
 import type { StoredProvider } from '../shared/provider-contracts';
-import type { AgentEvent, SendMessageInput, ToolApprovalRequest } from '../shared/chat-contracts';
+import type { AgentEvent, SendMessageInput } from '../shared/chat-contracts';
 import { generateResponse } from './engine';
-import type { ToolApprovalDecision, ToolRuntime } from '../shared/tools-contracts';
+import type {
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+  ToolRuntime,
+} from '../shared/tools-contracts';
 
 export type AgentService = {
   sendMessage(input: SendMessageInput): Promise<void>;
@@ -40,7 +44,7 @@ export function createAgentService(
   }
 
   function requestToolApproval(
-    request: Omit<ToolApprovalRequest, 'type' | 'assistantMessageId'>,
+    request: ToolApprovalRequest,
     signal: AbortSignal,
     input: SendMessageInput,
   ): Promise<ToolApprovalDecision> {
@@ -83,7 +87,7 @@ export function createAgentService(
           toolCallId: request.approvalId,
           toolName: request.toolName,
           status: 'awaiting-approval',
-          input: formatApprovalInput(request.command, request.workingDirectory),
+          input: request.details,
         },
       });
     });
@@ -109,6 +113,7 @@ export function createAgentService(
       await generate(input.messages, provider, {
         mode: input.mode,
         internetEnabled: input.internetEnabled,
+        toolPermissionMode: input.toolPermissionMode,
         signal: controller.signal,
         runId: input.runId,
         conversationId: input.conversationId,
@@ -174,9 +179,3 @@ export function createAgentService(
 }
 
 export { isTerminalEvent };
-
-function formatApprovalInput(command: string, workingDirectory: string): string {
-  const input = JSON.stringify({ command, workingDirectory }, null, 2);
-  if (input.length <= 48_000) return input;
-  return `${input.slice(0, 48_000)}\n... output truncated ...`;
-}

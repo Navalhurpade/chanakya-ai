@@ -25,8 +25,7 @@ export type ToolApprovalRequest = {
   runId: string;
   conversationId: string;
   toolName: string;
-  command: string;
-  workingDirectory: string;
+  details: string;
 };
 
 export type ToolApprovalRequester = (

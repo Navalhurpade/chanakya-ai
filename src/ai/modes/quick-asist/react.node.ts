@@ -4,8 +4,14 @@ import { aiState } from '../../state.ai';
 import type { StoredProvider } from '../../../shared/provider-contracts';
 import type { GenerateResponseOptions } from '../../engine';
 import { createToolCallingNode, toLangChainMessage } from '../createToolCallingNode';
+import {
+  getPermissionModeGuidance,
+  getWebToolAvailabilityGuidance,
+  WEB_TOOL_SELECTION_GUIDANCE,
+} from '../../tool-guidance';
 
-const QUICK_ASSIST_SYSTEM_PROMPT = 'You are a helpful assistant. Answer clearly and concisely.';
+const QUICK_ASSIST_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
+  `You are a helpful assistant. Answer clearly and concisely. Use available tools when they are the best way to satisfy the request; do not claim to have used tools unless they were actually called.\n\n${WEB_TOOL_SELECTION_GUIDANCE}\n\n${getWebToolAvailabilityGuidance(options.internetEnabled)}\n\n${getPermissionModeGuidance(options.toolPermissionMode)}`;
 
 export async function runQuickAssist(
   messages: ChatPromptMessage[],
@@ -15,7 +21,7 @@ export async function runQuickAssist(
   const quickAssistNode: GraphNode<typeof aiState> = createToolCallingNode({
     node: NODES.quickAssist,
     mode: NODES.quickAssist,
-    systemPrompt: QUICK_ASSIST_SYSTEM_PROMPT,
+    systemPrompt: QUICK_ASSIST_SYSTEM_PROMPT(options),
     provider,
     options,
   });

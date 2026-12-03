@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { ToolApprovalRequester, ToolExecutionResult, ToolRuntime } from '../../shared/tools-contracts';
 
 export const terminalToolInputSchema = z.object({
   sessionId: z.string().min(1).max(128).optional(),
@@ -20,43 +19,3 @@ export const terminalToolOutputSchema = z.object({
 
 export type TerminalToolInput = z.infer<typeof terminalToolInputSchema>;
 export type TerminalToolOutput = z.infer<typeof terminalToolOutputSchema>;
-
-export function createTerminalTool(runtime: ToolRuntime, requestApproval: ToolApprovalRequester): ToolRuntime {
-  return {
-    async execute(invocation, context): Promise<ToolExecutionResult> {
-      if (invocation.name !== 'terminal') {
-        throw new Error(`Unexpected tool name: ${invocation.name}`);
-      }
-      const input = terminalToolInputSchema.parse(invocation.input);
-      const runId = context.runId;
-      const conversationId = context.conversationId;
-      if (!runId || !conversationId) {
-        throw new Error('Terminal tools require a run and conversation identity.');
-      }
-
-      const approval = await requestApproval(
-        {
-          approvalId: invocation.id,
-          runId,
-          conversationId,
-          toolName: 'terminal',
-          command: input.command,
-          workingDirectory: input.workingDirectory ?? process.cwd(),
-        },
-        context,
-      );
-      if (approval === 'denied') {
-        return {
-          output: terminalToolOutputSchema.parse({
-            sessionId: input.sessionId ?? invocation.id,
-            shell: '',
-            workingDirectory: input.workingDirectory ?? process.cwd(),
-            denied: true,
-          }),
-        };
-      }
-
-      return runtime.execute(invocation, context);
-    },
-  };
-}

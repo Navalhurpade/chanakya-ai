@@ -1,19 +1,10 @@
 import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { NODES } from '../../shared/chat-contracts';
-import type {
-  ToolApprovalRequester,
-  ToolRuntime,
-} from '../../shared/tools-contracts';
-import {
-  environmentToolInputSchema,
-  environmentToolOutputSchema,
-} from './environment.tool';
+import { NODES, type ToolPermissionMode } from '../../shared/chat-contracts';
+import type { ToolApprovalRequester, ToolRuntime } from '../../shared/tools-contracts';
+import { environmentToolInputSchema, environmentToolOutputSchema } from './environment.tool';
 import { searchToolInputSchema, searchToolOutputSchema } from './search.tool';
-import {
-  scrapeWebToolInputSchema,
-  scrapeWebToolOutputSchema,
-} from './web-scraper.tool';
+import { scrapeWebToolInputSchema, scrapeWebToolOutputSchema } from './web-scraper.tool';
 import {
   editFileToolInputSchema,
   editFileToolOutputSchema,
@@ -24,11 +15,7 @@ import {
   writeFileToolInputSchema,
   writeFileToolOutputSchema,
 } from './file.tool';
-import {
-  createTerminalTool,
-  terminalToolInputSchema,
-  terminalToolOutputSchema,
-} from './terminal.tool';
+import { terminalToolInputSchema, terminalToolOutputSchema } from './terminal.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -40,12 +27,14 @@ type ToolRegistryContext = {
   signal: AbortSignal;
   requestApproval: ToolApprovalRequester;
   internetEnabled: boolean;
+  toolPermissionMode: ToolPermissionMode;
 };
 
 type ToolDefinition = {
   scopes: readonly ToolScope[];
   nodes: readonly ToolNode[];
   requiresInternet?: boolean;
+  permission?: 'action';
   create: (context: ToolRegistryContext) => ToolSet[string];
 };
 
@@ -65,38 +54,20 @@ const toolsRegistry = {
   terminal: {
     scopes: ['chat'],
     nodes: [NODES.quickAssist, NODES.executor],
-    create: (context: ToolRegistryContext) => {
-      const terminalRuntime = createTerminalTool(
-        context.runtime,
-        context.requestApproval,
-      );
-
-      return tool({
-        description:
-          'Run a command in the local terminal. The app will request approval before execution; invoke this tool when needed instead of asking for approval in chat.',
-        inputSchema: terminalToolInputSchema,
-        outputSchema: terminalToolOutputSchema,
-        execute: async (input, options) => {
-          const result = await terminalRuntime.execute(
-            {
-              id: options.toolCallId,
-              name: 'terminal',
-              input,
-            },
-            {
-              signal: options.abortSignal ?? context.signal,
-              runId: context.runId,
-              conversationId: context.conversationId,
-            },
-          );
-          return terminalToolOutputSchema.parse(result.output);
-        },
-      });
-    },
+    permission: 'action',
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'terminal',
+        'Run local shell commands for project work such as tests and builds. Do not use curl, wget, Invoke-WebRequest, or similar commands for ordinary web research; use search_web or scrape_web instead. The selected permission policy controls whether approval is required.',
+        terminalToolInputSchema,
+        terminalToolOutputSchema,
+        context,
+        'action',
+      ),
   },
   search_web: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.executor],
+    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
     requiresInternet: true,
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -109,7 +80,7 @@ const toolsRegistry = {
   },
   scrape_web: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.executor],
+    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
     requiresInternet: true,
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -122,7 +93,7 @@ const toolsRegistry = {
   },
   read_file: {
     scopes: ['chat'],
-    nodes: [NODES.executor],
+    nodes: [NODES.executor, NODES.planner],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'read_file',
@@ -134,7 +105,7 @@ const toolsRegistry = {
   },
   list_files: {
     scopes: ['chat'],
-    nodes: [NODES.executor],
+    nodes: [NODES.executor, NODES.planner],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'list_files',
@@ -147,6 +118,7 @@ const toolsRegistry = {
   edit_file: {
     scopes: ['chat'],
     nodes: [NODES.executor],
+    permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'edit_file',
@@ -154,11 +126,13 @@ const toolsRegistry = {
         editFileToolInputSchema,
         editFileToolOutputSchema,
         context,
+        'action',
       ),
   },
   write_file: {
     scopes: ['chat'],
     nodes: [NODES.executor],
+    permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'write_file',
@@ -166,6 +140,7 @@ const toolsRegistry = {
         writeFileToolInputSchema,
         writeFileToolOutputSchema,
         context,
+        'action',
       ),
   },
 } satisfies Record<string, ToolDefinition>;
@@ -176,12 +151,39 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
   inputSchema: TInput,
   outputSchema: TOutput,
   context: ToolRegistryContext,
+  permission?: 'action',
 ) {
   return tool({
     description,
     inputSchema,
     outputSchema,
     execute: async (input, options) => {
+      const signal = options.abortSignal ?? context.signal;
+      if (permission === 'action') {
+        if (context.toolPermissionMode === 'read-only') {
+          throw new Error(`${name} is unavailable in read-only mode.`);
+        }
+        if (context.toolPermissionMode === 'ask') {
+          const decision = await context.requestApproval(
+            {
+              approvalId: options.toolCallId,
+              runId: context.runId,
+              conversationId: context.conversationId,
+              toolName: name,
+              details: formatToolApprovalDetails(name, input),
+            },
+            {
+              signal,
+              runId: context.runId,
+              conversationId: context.conversationId,
+            },
+          );
+          if (decision === 'denied') {
+            throw new Error(`Permission denied for ${name}. Do not retry this action or work around the denial.`);
+          }
+        }
+      }
+
       const result = await context.runtime.execute(
         {
           id: options.toolCallId,
@@ -189,7 +191,7 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
           input,
         },
         {
-          signal: options.abortSignal ?? context.signal,
+          signal,
           runId: context.runId,
           conversationId: context.conversationId,
         },
@@ -199,21 +201,24 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
   });
 }
 
-export function getToolsForNode(
-  scope: ToolScope,
-  node: ToolNode,
-  context: ToolRegistryContext,
-): ToolSet {
+export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolRegistryContext): ToolSet {
   return Object.fromEntries(
     Object.entries(toolsRegistry)
       .filter(
         ([, definition]) =>
           definition.scopes.includes(scope) &&
           definition.nodes.some((registeredNode) => registeredNode === node) &&
-          (context.internetEnabled ||
-            !('requiresInternet' in definition) ||
-            !definition.requiresInternet),
+          (context.toolPermissionMode !== 'read-only' ||
+            !('permission' in definition) ||
+            definition.permission !== 'action') &&
+          (context.internetEnabled || !('requiresInternet' in definition) || !definition.requiresInternet),
       )
       .map(([name, definition]) => [name, definition.create(context)]),
   );
+}
+
+function formatToolApprovalDetails(name: string, input: unknown): string {
+  const formatted = `${name}\n${JSON.stringify(input, null, 2) ?? String(input)}`;
+  if (formatted.length <= 48_000) return formatted;
+  return `${formatted.slice(0, 47_960)}\n... details truncated ...`;
 }
