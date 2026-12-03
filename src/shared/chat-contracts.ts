@@ -8,28 +8,37 @@ export const chatChannels = {
   sendMessage: 'chat:send-message',
   cancelRun: 'chat:cancel-run',
   decideToolApproval: 'chat:decide-tool-approval',
+  answerUserQuestions: 'chat:answer-user-questions',
   event: 'chat:event',
 } as const;
 
-export const chatModeSchema = z.union([z.literal('quick-assist'), z.literal('agent')]);
+export const chatModeSchema = z.union([
+  z.literal('quick-assist'),
+  z.literal('agent'),
+]);
 export const toolPermissionModeSchema = z.enum([
   'ask',
   'allow-conversation',
   'read-only',
 ]);
 
-const messageSchema = z.object({
-  role: z.enum(['user', 'assistant']),
-  content: z.string().max(200_000),
-  attachments: z.array(attachedFileSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-}).superRefine(({ content, attachments }, context) => {
-  if (!content.trim() && !attachments?.length) {
-    context.addIssue({
-      code: 'custom',
-      message: 'A message must include text or at least one attachment.',
-    });
-  }
-});
+const messageSchema = z
+  .object({
+    role: z.enum(['user', 'assistant']),
+    content: z.string().max(200_000),
+    attachments: z
+      .array(attachedFileSchema)
+      .max(MAX_ATTACHMENTS_PER_MESSAGE)
+      .optional(),
+  })
+  .superRefine(({ content, attachments }, context) => {
+    if (!content.trim() && !attachments?.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A message must include text or at least one attachment.',
+      });
+    }
+  });
 
 const conversationIdSchema = z.string().min(1).max(128);
 
@@ -51,7 +60,9 @@ export const sendMessageInputSchema = z
         message.content.length +
         (message.attachments ?? []).reduce(
           (attachmentTotal, attachment) =>
-            attachmentTotal + attachment.name.length + attachment.content.length,
+            attachmentTotal +
+            attachment.name.length +
+            attachment.content.length,
           0,
         ),
       0,
@@ -75,13 +86,151 @@ export const toolApprovalDecisionSchema = z.object({
   decision: z.enum(['approved', 'denied']),
 });
 
+const userQuestionIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[\w-]+$/);
+const userQuestionOptionSchema = z.object({
+  value: z.string().min(1).max(128),
+  label: z.string().min(1).max(200),
+});
+const userQuestionBaseSchema = z.object({
+  id: userQuestionIdSchema,
+  prompt: z.string().min(1).max(500),
+  description: z.string().max(1_000).optional(),
+  required: z.boolean().default(true),
+});
+export const userQuestionSchema = z
+  .discriminatedUnion('type', [
+    userQuestionBaseSchema.extend({
+      type: z.literal('single-choice'),
+      options: z.array(userQuestionOptionSchema).min(2).max(12),
+    }),
+    userQuestionBaseSchema.extend({
+      type: z.literal('multiple-choice'),
+      options: z.array(userQuestionOptionSchema).min(2).max(12),
+    }),
+    userQuestionBaseSchema.extend({
+      type: z.literal('text'),
+      placeholder: z.string().max(200).optional(),
+    }),
+    userQuestionBaseSchema.extend({
+      type: z.literal('yes-no'),
+    }),
+  ])
+  .superRefine((question, context) => {
+    if ('options' in question) {
+      const optionValues = question.options.map((option) => option.value);
+      if (new Set(optionValues).size !== optionValues.length) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Question option values must be unique.',
+          path: ['options'],
+        });
+      }
+    }
+  });
+
+export const userQuestionsSchema = z
+  .array(userQuestionSchema)
+  .min(1)
+  .max(8)
+  .superRefine((questions, context) => {
+    const ids = questions.map((question) => question.id);
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Question IDs must be unique.',
+      });
+    }
+  });
+
+const userQuestionAnswerValueSchema = z.union([
+  z.string().max(4_000),
+  z.array(z.string().max(128)).max(12),
+  z.boolean(),
+]);
+export const userQuestionAnswerSchema = z.object({
+  questionId: userQuestionIdSchema,
+  value: userQuestionAnswerValueSchema,
+});
+export const userQuestionAnswerInputSchema = z
+  .object({
+    runId: z.string().uuid(),
+    requestId: z.string().min(1).max(256),
+    answers: z.array(userQuestionAnswerSchema).max(8),
+  })
+  .superRefine(({ answers }, context) => {
+    const ids = answers.map((answer) => answer.questionId);
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Question answers must be unique.',
+        path: ['answers'],
+      });
+    }
+  });
+
+export function areUserQuestionAnswersValid(
+  questions: UserQuestion[],
+  answers: UserQuestionAnswer[],
+): boolean {
+  const answersById = new Map(
+    answers.map((answer) => [answer.questionId, answer.value]),
+  );
+  if (answersById.size !== answers.length) return false;
+  if (
+    answers.some(
+      (answer) =>
+        !questions.some((question) => question.id === answer.questionId),
+    )
+  ) {
+    return false;
+  }
+
+  return questions.every((question) => {
+    const answer = answersById.get(question.id);
+    if (answer === undefined) return !question.required;
+
+    switch (question.type) {
+      case 'single-choice':
+        return (
+          typeof answer === 'string' &&
+          question.options.some((option) => option.value === answer)
+        );
+      case 'multiple-choice':
+        return (
+          Array.isArray(answer) &&
+          answer.length <= question.options.length &&
+          new Set(answer).size === answer.length &&
+          answer.every((value) =>
+            question.options.some((option) => option.value === value),
+          ) &&
+          (!question.required || answer.length > 0)
+        );
+      case 'text':
+        return (
+          typeof answer === 'string' &&
+          (!question.required || answer.trim().length > 0)
+        );
+      case 'yes-no':
+        return typeof answer === 'boolean';
+    }
+  });
+}
+
 const eventBaseSchema = z.object({
   runId: z.string().uuid(),
   conversationId: conversationIdSchema,
   assistantMessageId: z.string().uuid(),
 });
 
-export const agentStageSchema = z.enum(['planning', 'executing', 'summarizing']);
+export const agentStageSchema = z.enum([
+  'planning',
+  'executing',
+  'summarizing',
+]);
 
 export const toolActivitySchema = z.object({
   toolCallId: z.string().min(1).max(256),
@@ -90,6 +239,14 @@ export const toolActivitySchema = z.object({
   input: z.string().max(50_000),
   output: z.string().max(50_000).optional(),
   error: z.string().max(2_000).optional(),
+});
+
+export const reasoningSegmentSchema = z.object({
+  id: z.string().min(1).max(256),
+  status: z.enum(['thinking', 'complete']),
+  startedAt: z.number().int().nonnegative(),
+  completedAt: z.number().int().nonnegative().optional(),
+  text: z.string().max(50_000).optional(),
 });
 
 export const modelInfoSchema = z.object({
@@ -120,10 +277,23 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     activity: toolActivitySchema,
   }),
   eventBaseSchema.extend({
+    type: z.literal('reasoning-activity'),
+    activity: reasoningSegmentSchema,
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('agent-step-count'),
+    stepCount: z.number().int().min(0).max(1_000),
+  }),
+  eventBaseSchema.extend({
     type: z.literal('tool-approval-requested'),
     approvalId: z.string().min(1).max(256),
     toolName: z.string().min(1).max(128),
     details: z.string().min(1).max(48_000),
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('user-question-requested'),
+    requestId: z.string().min(1).max(256),
+    questions: userQuestionsSchema,
   }),
   eventBaseSchema.extend({ type: z.literal('message-completed') }),
   eventBaseSchema.extend({
@@ -147,10 +317,28 @@ export type ToolPermissionMode = z.infer<typeof toolPermissionModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentStage = z.infer<typeof agentStageSchema>;
 export type ToolActivity = z.infer<typeof toolActivitySchema>;
+export type ReasoningSegment = z.infer<typeof reasoningSegmentSchema>;
 export type ModelInfo = z.infer<typeof modelInfoSchema>;
 export type ChatPromptMessage = z.infer<typeof messageSchema>;
-export type ToolApprovalDecisionInput = z.infer<typeof toolApprovalDecisionSchema>;
-export type ToolApprovalRequest = Extract<AgentEvent, { type: 'tool-approval-requested' }>;
+export type ToolApprovalDecisionInput = z.infer<
+  typeof toolApprovalDecisionSchema
+>;
+export type ToolApprovalRequest = Extract<
+  AgentEvent,
+  { type: 'tool-approval-requested' }
+>;
+export type UserQuestion = z.infer<typeof userQuestionSchema>;
+export type UserQuestionAnswerValue = z.infer<
+  typeof userQuestionAnswerValueSchema
+>;
+export type UserQuestionAnswer = z.infer<typeof userQuestionAnswerSchema>;
+export type UserQuestionAnswerInput = z.infer<
+  typeof userQuestionAnswerInputSchema
+>;
+export type UserQuestionRequest = Extract<
+  AgentEvent,
+  { type: 'user-question-requested' }
+>;
 
 export const NODES = {
   planner: 'planner',

@@ -5,6 +5,7 @@ import {
   type ChatMode,
   type ChatPromptMessage,
   type ModelInfo,
+  type ReasoningSegment,
   type ToolPermissionMode,
   type ToolActivity,
 } from '../shared/chat-contracts';
@@ -15,6 +16,7 @@ import type {
   ToolApprovalRequest,
   ToolExecutionContext,
   ToolRuntime,
+  UserQuestionRequester,
 } from '../shared/tools-contracts';
 import { runAgent } from './modes/agent/agent.node';
 import { runQuickAssist } from './modes/quick-asist/react.node';
@@ -40,17 +42,14 @@ export type GenerateResponseOptions = {
   onAgentPlan: (plan: string) => void;
   onModelInfo: (modelInfo: ModelInfo) => void;
   onToolActivity: (activity: ToolActivity) => void;
+  onReasoningActivity: (activity: ReasoningSegment) => void;
+  onAgentStepCompleted: () => void;
   toolRuntime: ToolRuntime;
-  requestToolApproval: (
-    request: ToolApprovalRequest,
-    context: ToolExecutionContext,
-  ) => Promise<ToolApprovalDecision>;
+  requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
+  requestUserQuestions: UserQuestionRequester;
 };
 
-function ensureGooglePromptEndsWithUser(
-  messages: ModelMessage[],
-  node: ToolNode,
-): ModelMessage[] {
+function ensureGooglePromptEndsWithUser(messages: ModelMessage[], node: ToolNode): ModelMessage[] {
   if (messages.at(-1)?.role !== 'assistant') return messages;
 
   const continuation =
@@ -74,13 +73,14 @@ export async function generateModelResponse(
     conversationId: options.conversationId,
     signal: options.signal,
     requestApproval: options.requestToolApproval,
+    requestUserQuestions: options.requestUserQuestions,
     internetEnabled: options.internetEnabled,
     toolPermissionMode: options.toolPermissionMode,
   });
-  const promptMessages =
-    provider.kind === 'google'
-      ? ensureGooglePromptEndsWithUser(messages, node)
-      : messages;
+  const promptMessages = provider.kind === 'google' ? ensureGooglePromptEndsWithUser(messages, node) : messages;
+  const forceInitialUserQuestion =
+    (node === NODES.quickAssist || node === NODES.planner) && explicitlyRequestsUserQuestions(messages);
+
   const result = streamText({
     model: getLanguageModel(provider),
     system: systemPrompt,
@@ -88,44 +88,130 @@ export async function generateModelResponse(
     abortSignal: options.signal,
     tools,
     stopWhen: stepCountIs(5),
+    ...(forceInitialUserQuestion
+      ? {
+          prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+            stepNumber === 0
+              ? {
+                  activeTools: ['ask_user'],
+                  toolChoice: { type: 'tool' as const, toolName: 'ask_user' },
+                }
+              : { toolChoice: 'auto' },
+        }
+      : {}),
   });
 
   let response = '';
-  for await (const part of result.fullStream) {
-    switch (part.type) {
-      case 'text-delta':
-        response += part.text;
-        options.onTextDelta(part.text);
-        break;
-      case 'tool-call':
-        options.onToolActivity({
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          status: 'running',
-          input: formatToolValue(part.input),
-        });
-        break;
-      case 'tool-result':
-        options.onToolActivity({
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          status: 'complete',
-          input: formatToolValue(part.input),
-          output: formatToolValue(part.output),
-        });
-        break;
-      case 'tool-error':
-        options.onToolActivity({
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          status: 'error',
-          input: formatToolValue(part.input),
-          error: formatToolError(part.error),
-        });
-        break;
-      case 'error':
-        throw part.error;
+  let activeReasoning:
+    | { id: string; providerId: string; startedAt: number; text: string; truncated: boolean }
+    | undefined;
+  let reasoningSegmentNumber = 0;
+  const reasoningTextLimit = 50_000;
+  const finishReasoning = () => {
+    if (!activeReasoning) return;
+    options.onReasoningActivity({
+      id: activeReasoning.id,
+      status: 'complete',
+      startedAt: activeReasoning.startedAt,
+      completedAt: Date.now(),
+      ...(activeReasoning.text ? { text: activeReasoning.text } : {}),
+    });
+    activeReasoning = undefined;
+  };
+  const startReasoning = (providerId: string) => {
+    if (activeReasoning?.providerId === providerId) return;
+    finishReasoning();
+    const activity = {
+      id: `${node}:${++reasoningSegmentNumber}`,
+      status: 'thinking',
+      startedAt: Date.now(),
+      text: '',
+      truncated: false,
+    } as const;
+    activeReasoning = { ...activity, providerId };
+    options.onReasoningActivity({
+      id: activity.id,
+      status: activity.status,
+      startedAt: activity.startedAt,
+    });
+  };
+  const appendReasoning = (providerId: string, text: string) => {
+    if (!activeReasoning || activeReasoning.providerId !== providerId || activeReasoning.truncated) return;
+
+    const truncationNotice = '\n[Reasoning text truncated.]';
+    const updatedText = activeReasoning.text + text;
+    if (updatedText.length <= reasoningTextLimit) {
+      activeReasoning.text = updatedText;
+      return;
     }
+
+    activeReasoning.text = updatedText.slice(0, reasoningTextLimit - truncationNotice.length) + truncationNotice;
+    activeReasoning.truncated = true;
+  };
+
+  try {
+    for await (const part of result.fullStream) {
+      if (part.type !== 'reasoning-start' && part.type !== 'reasoning-delta' && part.type !== 'reasoning-end') {
+        console.log('finishReasoning type-> ', part.type);
+
+        finishReasoning();
+      }
+
+      switch (part.type) {
+        case 'text-delta':
+          console.log('text-delta-> ', part.text);
+
+          response += part.text;
+          options.onTextDelta(part.text);
+          break;
+        case 'reasoning-start':
+          console.log('reasoning-start-> ', part.id);
+          startReasoning(part.id);
+          break;
+        case 'reasoning-delta':
+          console.log('reasoning-delta-> ', part.text);
+          startReasoning(part.id);
+          appendReasoning(part.id, part.text);
+          break;
+        case 'reasoning-end':
+          console.log('reasoning-end-> ', part.id);
+          if (activeReasoning?.providerId === part.id) finishReasoning();
+          break;
+        case 'finish-step':
+          if (options.mode === 'agent') options.onAgentStepCompleted();
+          break;
+        case 'tool-call':
+          options.onToolActivity({
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            status: 'running',
+            input: formatToolValue(part.input),
+          });
+          break;
+        case 'tool-result':
+          options.onToolActivity({
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            status: 'complete',
+            input: formatToolValue(part.input),
+            output: formatToolValue(part.output),
+          });
+          break;
+        case 'tool-error':
+          options.onToolActivity({
+            toolCallId: part.toolCallId,
+            toolName: part.toolName,
+            status: 'error',
+            input: formatToolValue(part.input),
+            error: formatToolError(part.error),
+          });
+          break;
+        case 'error':
+          throw part.error;
+      }
+    }
+  } finally {
+    finishReasoning();
   }
   const responseMetadata = await result.response;
   const bodyModel =
@@ -143,6 +229,20 @@ export async function generateModelResponse(
     ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
   });
   return response;
+}
+
+function explicitlyRequestsUserQuestions(messages: ModelMessage[]): boolean {
+  const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+  if (!lastUserMessage || typeof lastUserMessage.content !== 'string') return false;
+
+  const prompt = lastUserMessage.content.toLowerCase();
+  if (/\b(?:don't|do not|never)\s+ask\s+(?:me|us|the user)\b/.test(prompt)) {
+    return false;
+  }
+  return (
+    /\bask\s+(?:me|us|the user)\b/.test(prompt) &&
+    /\b(?:first|before|everything|anything|need|preferences|clarification|questions?)\b/.test(prompt)
+  );
 }
 
 const TOOL_ACTIVITY_TEXT_LIMIT = 48_000;

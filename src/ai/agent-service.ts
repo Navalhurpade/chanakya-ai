@@ -1,5 +1,11 @@
 import type { StoredProvider } from '../shared/provider-contracts';
-import type { AgentEvent, SendMessageInput } from '../shared/chat-contracts';
+import {
+  areUserQuestionAnswersValid,
+  type AgentEvent,
+  type SendMessageInput,
+  type UserQuestion,
+  type UserQuestionAnswer,
+} from '../shared/chat-contracts';
 import { generateResponse } from './engine';
 import type {
   ToolApprovalDecision,
@@ -10,7 +16,16 @@ import type {
 export type AgentService = {
   sendMessage(input: SendMessageInput): Promise<void>;
   cancelRun(runId: string): boolean;
-  decideToolApproval(runId: string, approvalId: string, decision: ToolApprovalDecision): boolean;
+  decideToolApproval(
+    runId: string,
+    approvalId: string,
+    decision: ToolApprovalDecision,
+  ): boolean;
+  answerUserQuestions(
+    runId: string,
+    requestId: string,
+    answers: UserQuestionAnswer[],
+  ): boolean;
   subscribe(listener: (event: AgentEvent) => void): () => void;
 };
 
@@ -26,9 +41,17 @@ type PendingApproval = {
   resolve: (decision: ToolApprovalDecision) => void;
   cancel: () => void;
 };
+type PendingUserQuestion = {
+  runId: string;
+  questions: UserQuestion[];
+  resolve: (answers: UserQuestionAnswer[]) => void;
+  cancel: () => void;
+};
 
 const isTerminalEvent = (event: AgentEvent) =>
-  event.type === 'message-completed' || event.type === 'generation-cancelled' || event.type === 'error';
+  event.type === 'message-completed' ||
+  event.type === 'generation-cancelled' ||
+  event.type === 'error';
 
 export function createAgentService(
   loadProvider: ProviderLoader,
@@ -37,6 +60,7 @@ export function createAgentService(
 ): AgentService {
   const activeRuns = new Map<string, ActiveRun>();
   const pendingApprovals = new Map<string, PendingApproval>();
+  const pendingUserQuestions = new Map<string, PendingUserQuestion>();
   const listeners = new Set<(event: AgentEvent) => void>();
 
   function publish(event: AgentEvent) {
@@ -93,14 +117,74 @@ export function createAgentService(
     });
   }
 
-  function denyRunApprovals(runId: string) {
+  function requestUserQuestions(
+    request: { requestId: string; questions: UserQuestion[] },
+    signal: AbortSignal,
+    input: SendMessageInput,
+  ): Promise<UserQuestionAnswer[]> {
+    if (signal.aborted)
+      return Promise.reject(new Error('The user question was cancelled.'));
+    if (pendingUserQuestions.has(request.requestId)) {
+      return Promise.reject(
+        new Error('This user question request is already active.'),
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort);
+        pendingUserQuestions.delete(request.requestId);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('The user question was cancelled.'));
+      };
+      const resolveAnswers = (answers: UserQuestionAnswer[]) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(answers);
+      };
+
+      pendingUserQuestions.set(request.requestId, {
+        runId: input.runId,
+        questions: request.questions,
+        resolve: resolveAnswers,
+        cancel: onAbort,
+      });
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+
+      publish({
+        type: 'user-question-requested',
+        runId: input.runId,
+        conversationId: input.conversationId,
+        assistantMessageId: input.assistantMessageId,
+        requestId: request.requestId,
+        questions: request.questions,
+      });
+    });
+  }
+
+  function cancelRunInteractions(runId: string) {
     for (const approval of pendingApprovals.values()) {
       if (approval.runId === runId) approval.cancel();
+    }
+    for (const question of pendingUserQuestions.values()) {
+      if (question.runId === runId) question.cancel();
     }
   }
 
   async function executeRun(run: ActiveRun) {
     const { input, controller } = run;
+    let completedStepCount = 0;
     const eventBase = {
       runId: input.runId,
       conversationId: input.conversationId,
@@ -118,16 +202,34 @@ export function createAgentService(
         runId: input.runId,
         conversationId: input.conversationId,
         toolRuntime,
-        requestToolApproval: (request, context) => requestToolApproval(request, context.signal, input),
-        onTextDelta: (delta) => publish({ type: 'text-delta', ...eventBase, delta }),
-        onAgentStage: (stage) => publish({ type: 'agent-stage', ...eventBase, stage }),
-        onAgentPlan: (plan) => publish({ type: 'agent-plan', ...eventBase, plan }),
-        onModelInfo: (modelInfo) => publish({ type: 'model-info', ...eventBase, modelInfo }),
-        onToolActivity: (activity) => publish({ type: 'tool-activity', ...eventBase, activity }),
+        requestToolApproval: (request, context) =>
+          requestToolApproval(request, context.signal, input),
+        requestUserQuestions: (request, context) =>
+          requestUserQuestions(request, context.signal, input),
+        onTextDelta: (delta) =>
+          publish({ type: 'text-delta', ...eventBase, delta }),
+        onAgentStage: (stage) =>
+          publish({ type: 'agent-stage', ...eventBase, stage }),
+        onAgentPlan: (plan) =>
+          publish({ type: 'agent-plan', ...eventBase, plan }),
+        onModelInfo: (modelInfo) =>
+          publish({ type: 'model-info', ...eventBase, modelInfo }),
+        onToolActivity: (activity) =>
+          publish({ type: 'tool-activity', ...eventBase, activity }),
+        onReasoningActivity: (activity) =>
+          publish({ type: 'reasoning-activity', ...eventBase, activity }),
+        onAgentStepCompleted: () =>
+          publish({
+            type: 'agent-step-count',
+            ...eventBase,
+            stepCount: ++completedStepCount,
+          }),
       });
 
       publish({
-        type: controller.signal.aborted ? 'generation-cancelled' : 'message-completed',
+        type: controller.signal.aborted
+          ? 'generation-cancelled'
+          : 'message-completed',
         ...eventBase,
       });
     } catch {
@@ -137,11 +239,12 @@ export function createAgentService(
           : {
               type: 'error',
               ...eventBase,
-              message: 'The provider request failed. Check the API key, model ID, and endpoint settings.',
+              message:
+                'The provider request failed. Check the API key, model ID, and endpoint settings.',
             },
       );
     } finally {
-      denyRunApprovals(input.runId);
+      cancelRunInteractions(input.runId);
       activeRuns.delete(input.runId);
     }
   }
@@ -168,6 +271,15 @@ export function createAgentService(
       const approval = pendingApprovals.get(approvalId);
       if (!approval || approval.runId !== runId) return false;
       approval.resolve(decision);
+      return true;
+    },
+
+    answerUserQuestions(runId, requestId, answers) {
+      const question = pendingUserQuestions.get(requestId);
+      if (!question || question.runId !== runId) return false;
+      if (!areUserQuestionAnswersValid(question.questions, answers))
+        return false;
+      question.resolve(answers);
       return true;
     },
 

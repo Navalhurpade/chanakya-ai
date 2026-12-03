@@ -32,7 +32,12 @@ import {
 import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
+import type {
+  Provider,
+  ProviderKind,
+  ProviderSettings,
+  SaveProviderInput,
+} from './shared/provider-contracts';
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type AttachedFile,
@@ -42,6 +47,7 @@ import type {
   SearchProviderSettings,
 } from './shared/search-provider-contracts';
 import {
+  areUserQuestionAnswersValid,
   NODES,
   type AgentStage,
   type AgentEvent,
@@ -49,6 +55,10 @@ import {
   type ChatPromptMessage,
   type ToolPermissionMode,
   type ToolApprovalRequest,
+  type UserQuestion,
+  type UserQuestionAnswer,
+  type UserQuestionAnswerValue,
+  type UserQuestionRequest,
 } from './shared/chat-contracts';
 import type { TerminalApprovalRequest } from './shared/terminal-contracts';
 import type { ChatMessage } from './stores/chat-store';
@@ -64,6 +74,11 @@ type ActiveChatRun = {
 type PendingApproval =
   | { source: 'terminal'; request: TerminalApprovalRequest }
   | { source: 'chat'; request: ToolApprovalRequest };
+type ApprovalPreview =
+  | { kind: 'command'; command: string; workingDirectory?: string }
+  | { kind: 'edit'; path: string; before: string; after: string }
+  | { kind: 'write'; path: string; content: string }
+  | { kind: 'generic'; details: string };
 
 const suggestions = [
   {
@@ -135,8 +150,12 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong.';
 }
 
-function getConversationTitle(conversation: { messages: ChatMessage[] } | undefined) {
-  const firstUserMessage = conversation?.messages.find((message) => message.role === 'user');
+function getConversationTitle(
+  conversation: { messages: ChatMessage[] } | undefined,
+) {
+  const firstUserMessage = conversation?.messages.find(
+    (message) => message.role === 'user',
+  );
   if (!firstUserMessage) return 'New conversation';
   const title =
     firstUserMessage.content ||
@@ -150,7 +169,9 @@ function App() {
   const conversations = useChatStore((state) => state.conversations);
   const deleteConversation = useChatStore((state) => state.deleteConversation);
   const activeId = useChatStore((state) => state.activeId);
-  const startNewConversation = useChatStore((state) => state.startNewConversation);
+  const startNewConversation = useChatStore(
+    (state) => state.startNewConversation,
+  );
   const selectConversation = useChatStore((state) => state.selectConversation);
   const submitMessage = useChatStore((state) => state.submitMessage);
   const [searchTerm, setSearchTerm] = useState('');
@@ -162,7 +183,9 @@ function App() {
     useState<ToolPermissionMode>('ask');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
-  const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
+  const [providerSettings, setProviderSettings] = useState<ProviderSettings>(
+    initialProviderSettings,
+  );
   const [searchProviderSettings, setSearchProviderSettings] =
     useState<SearchProviderSettings>(initialSearchProviderSettings);
   const [settingsLoading, setSettingsLoading] = useState(false);
@@ -174,17 +197,30 @@ function App() {
   const [toast, setToast] = useState('');
   const [activeRun, setActiveRun] = useState<ActiveChatRun | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
+  const [pendingUserQuestion, setPendingUserQuestion] =
+    useState<UserQuestionRequest | null>(null);
+  const [userQuestionAnswers, setUserQuestionAnswers] = useState<
+    Record<string, UserQuestionAnswerValue>
+  >({});
+  const [userQuestionError, setUserQuestionError] = useState('');
+  const [userQuestionSubmitting, setUserQuestionSubmitting] = useState(false);
   const pendingApproval = approvalQueue[0] ?? null;
+  const approvalPreview = pendingApproval
+    ? getApprovalPreview(pendingApproval)
+    : null;
   const searchRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const chatRef = useRef<HTMLElement>(null);
   const activeRunRef = useRef<ActiveChatRun | null>(null);
 
-  const activeConversation = conversations.find((conversation) => conversation.id === activeId);
+  const activeConversation = conversations.find(
+    (conversation) => conversation.id === activeId,
+  );
   const toolPermissionMode = activeConversation
     ? (activeConversation.toolPermissionMode ?? 'ask')
     : draftPermissionMode;
-  const selectedProviderId = activeConversation?.providerId ?? providerSettings.selectedProviderId;
+  const selectedProviderId =
+    activeConversation?.providerId ?? providerSettings.selectedProviderId;
   const selectedProvider = providerSettings.providers.find(
     (provider) => provider.id === selectedProviderId && provider.enabled,
   );
@@ -194,7 +230,9 @@ function App() {
   const visibleConversations = useMemo(
     () =>
       conversations.filter((conversation) =>
-        getConversationTitle(conversation).toLowerCase().includes(searchTerm.toLowerCase()),
+        getConversationTitle(conversation)
+          .toLowerCase()
+          .includes(searchTerm.toLowerCase()),
       ),
     [conversations, searchTerm],
   );
@@ -249,46 +287,109 @@ function App() {
       if (!run || run.runId !== event.runId) return;
       const store = useChatStore.getState();
       const clearApproval = () =>
-        setApprovalQueue((queue) => queue.filter((approval) => approval.request.runId !== event.runId));
+        setApprovalQueue((queue) =>
+          queue.filter((approval) => approval.request.runId !== event.runId),
+        );
+      const clearUserQuestion = () => {
+        setPendingUserQuestion((question) =>
+          question?.runId === event.runId ? null : question,
+        );
+        setUserQuestionAnswers({});
+        setUserQuestionError('');
+      };
       switch (event.type) {
         case 'message-started':
           break;
         case 'text-delta':
-          store.appendAssistantDelta(event.conversationId, event.assistantMessageId, event.delta);
+          store.appendAssistantDelta(
+            event.conversationId,
+            event.assistantMessageId,
+            event.delta,
+          );
           break;
         case 'model-info':
-          store.setAssistantModelInfo(event.conversationId, event.assistantMessageId, event.modelInfo);
+          store.setAssistantModelInfo(
+            event.conversationId,
+            event.assistantMessageId,
+            event.modelInfo,
+          );
           break;
         case 'agent-stage':
-          store.setAssistantAgentStage(event.conversationId, event.assistantMessageId, event.stage);
+          store.setAssistantAgentStage(
+            event.conversationId,
+            event.assistantMessageId,
+            event.stage,
+          );
+          break;
+        case 'agent-step-count':
+          store.setAssistantAgentStepCount(
+            event.conversationId,
+            event.assistantMessageId,
+            event.stepCount,
+          );
           break;
         case 'agent-plan':
-          store.setAssistantPlan(event.conversationId, event.assistantMessageId, event.plan);
+          store.setAssistantPlan(
+            event.conversationId,
+            event.assistantMessageId,
+            event.plan,
+          );
           break;
         case 'tool-activity':
-          store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
+          store.upsertAssistantToolActivity(
+            event.conversationId,
+            event.assistantMessageId,
+            event.activity,
+          );
+          break;
+        case 'reasoning-activity':
+          store.upsertAssistantReasoningSegment(
+            event.conversationId,
+            event.assistantMessageId,
+            event.activity,
+          );
           break;
         case 'tool-approval-requested':
           setApprovalQueue((queue) => [
-            ...queue.filter((approval) => approval.request.approvalId !== event.approvalId),
+            ...queue.filter(
+              (approval) => approval.request.approvalId !== event.approvalId,
+            ),
             { source: 'chat', request: event },
           ]);
           break;
+        case 'user-question-requested':
+          setPendingUserQuestion(event);
+          setUserQuestionAnswers({});
+          setUserQuestionError('');
+          break;
         case 'message-completed':
           clearApproval();
-          store.completeAssistantMessage(event.conversationId, event.assistantMessageId);
+          clearUserQuestion();
+          store.completeAssistantMessage(
+            event.conversationId,
+            event.assistantMessageId,
+          );
           activeRunRef.current = null;
           setActiveRun(null);
           break;
         case 'error':
           clearApproval();
-          store.failAssistantMessage(event.conversationId, event.assistantMessageId, event.message);
+          clearUserQuestion();
+          store.failAssistantMessage(
+            event.conversationId,
+            event.assistantMessageId,
+            event.message,
+          );
           activeRunRef.current = null;
           setActiveRun(null);
           break;
         case 'generation-cancelled':
           clearApproval();
-          store.cancelAssistantMessage(event.conversationId, event.assistantMessageId);
+          clearUserQuestion();
+          store.cancelAssistantMessage(
+            event.conversationId,
+            event.assistantMessageId,
+          );
           activeRunRef.current = null;
           setActiveRun(null);
           break;
@@ -325,7 +426,9 @@ function App() {
     () =>
       window.chanakya.terminal.subscribeApproval((request) =>
         setApprovalQueue((queue) => [
-          ...queue.filter((approval) => approval.request.approvalId !== request.approvalId),
+          ...queue.filter(
+            (approval) => approval.request.approvalId !== request.approvalId,
+          ),
           { source: 'terminal', request },
         ]),
       ),
@@ -352,18 +455,68 @@ function App() {
         return;
       }
       setApprovalQueue((queue) =>
-        queue.filter((approval) => approval.request.approvalId !== pendingApproval.request.approvalId),
+        queue.filter(
+          (approval) =>
+            approval.request.approvalId !== pendingApproval.request.approvalId,
+        ),
       );
     } catch (error) {
       setToast(getErrorMessage(error));
     }
   }
 
+  function setUserQuestionAnswer(
+    questionId: string,
+    value: UserQuestionAnswerValue,
+  ) {
+    setUserQuestionAnswers((answers) => ({ ...answers, [questionId]: value }));
+    setUserQuestionError('');
+  }
+
+  async function submitUserQuestionAnswers(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const request = pendingUserQuestion;
+    if (!request || userQuestionSubmitting) return;
+
+    const answers: UserQuestionAnswer[] = request.questions.flatMap(
+      (question) => {
+        const value = userQuestionAnswers[question.id];
+        return value === undefined ? [] : [{ questionId: question.id, value }];
+      },
+    );
+    if (!areUserQuestionAnswersValid(request.questions, answers)) {
+      setUserQuestionError(
+        'Please answer each required question before continuing.',
+      );
+      return;
+    }
+
+    setUserQuestionSubmitting(true);
+    try {
+      const accepted = await window.chanakya.chat.answerUserQuestions({
+        runId: request.runId,
+        requestId: request.requestId,
+        answers,
+      });
+      if (!accepted) {
+        setUserQuestionError('This question request is no longer active.');
+        return;
+      }
+      setPendingUserQuestion((current) =>
+        current?.requestId === request.requestId ? null : current,
+      );
+      setUserQuestionAnswers({});
+      setUserQuestionError('');
+    } catch (error) {
+      setUserQuestionError(getErrorMessage(error));
+    } finally {
+      setUserQuestionSubmitting(false);
+    }
+  }
+
   function selectToolPermissionMode(mode: ToolPermissionMode) {
     if (activeId && activeConversation) {
-      useChatStore
-        .getState()
-        .setConversationToolPermissionMode(activeId, mode);
+      useChatStore.getState().setConversationToolPermissionMode(activeId, mode);
     } else {
       setDraftPermissionMode(mode);
     }
@@ -393,7 +546,9 @@ function App() {
       const settings = await window.chanakya.providers.select(providerId);
       setProviderSettings(settings);
       if (activeId && providerId) {
-        const provider = settings.providers.find((item) => item.id === providerId);
+        const provider = settings.providers.find(
+          (item) => item.id === providerId,
+        );
         if (provider) {
           useChatStore.getState().setConversationProvider(activeId, provider);
         }
@@ -406,13 +561,17 @@ function App() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current) return;
+    if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current)
+      return;
     const messageAttachments = attachedFiles;
     const submitted = submitMessage(
       input,
-      selectedProvider ? { id: selectedProvider.id, model: selectedProvider.model } : null,
+      selectedProvider
+        ? { id: selectedProvider.id, model: selectedProvider.model }
+        : null,
       messageAttachments,
       toolPermissionMode,
+      chatMode,
     );
     setInput('');
     setAttachedFiles([]);
@@ -427,7 +586,9 @@ function App() {
     activeRunRef.current = run;
     setActiveRun(run);
     try {
-      const conversation = useChatStore.getState().conversations.find((item) => item.id === submitted.conversationId);
+      const conversation = useChatStore
+        .getState()
+        .conversations.find((item) => item.id === submitted.conversationId);
       const messages =
         conversation?.messages
           .filter(
@@ -436,7 +597,8 @@ function App() {
               (message.role === 'user' || message.role === 'assistant') &&
               message.status !== 'error' &&
               message.status !== 'cancelled' &&
-              (message.content.length > 0 || Boolean(message.attachments?.length)),
+              (message.content.length > 0 ||
+                Boolean(message.attachments?.length)),
           )
           .map(
             (message): ChatPromptMessage => ({
@@ -456,7 +618,13 @@ function App() {
         messages,
       });
     } catch (error) {
-      useChatStore.getState().failAssistantMessage(run.conversationId, run.assistantMessageId, getErrorMessage(error));
+      useChatStore
+        .getState()
+        .failAssistantMessage(
+          run.conversationId,
+          run.assistantMessageId,
+          getErrorMessage(error),
+        );
       if (activeRunRef.current?.runId === run.runId) {
         activeRunRef.current = null;
         setActiveRun(null);
@@ -470,7 +638,9 @@ function App() {
       const selected = await window.chanakya.attachments.pickFiles();
       const remaining = MAX_ATTACHMENTS_PER_MESSAGE - attachedFiles.length;
       if (selected.length > remaining) {
-        setToast(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files to a message.`);
+        setToast(
+          `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files to a message.`,
+        );
       }
       setAttachedFiles((current) => [
         ...current,
@@ -518,7 +688,11 @@ function App() {
           <span className="brand-name">
             chanakya<span className="brand-period">.</span>
           </span>
-          <button className="icon-button sidebar-collapse" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <button
+            className="icon-button sidebar-collapse"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+          >
             <PanelLeft size={16} />
           </button>
         </div>
@@ -557,13 +731,19 @@ function App() {
               >
                 <MessageCircle size={15} />
                 <span>{getConversationTitle(conversation)}</span>
-                <MoreHorizontal className="history-more" size={17} onClick={() => handleDeleteChat(conversation.id)} />
+                <MoreHorizontal
+                  className="history-more"
+                  size={17}
+                  onClick={() => handleDeleteChat(conversation.id)}
+                />
               </button>
             ))}
           </div>
           {visibleConversations.length === 0 && (
             <div className="history-empty">
-              {searchTerm ? 'No conversations found.' : 'Your conversations will appear here.'}
+              {searchTerm
+                ? 'No conversations found.'
+                : 'Your conversations will appear here.'}
             </div>
           )}
         </div>
@@ -583,7 +763,10 @@ function App() {
               <strong>My workspace</strong>
               <span>Local account</span>
             </div>
-            <button className="icon-button profile-menu" aria-label="Workspace menu">
+            <button
+              className="icon-button profile-menu"
+              aria-label="Workspace menu"
+            >
               <MoreHorizontal size={17} />
             </button>
           </div>
@@ -600,7 +783,11 @@ function App() {
           <div className="topbar-right">
             <div className="connection-state">
               <span className="state-dot" />
-              <span>{selectedProvider ? `Using ${selectedProvider.name}` : 'No model selected'}</span>
+              <span>
+                {selectedProvider
+                  ? `Using ${selectedProvider.name}`
+                  : 'No model selected'}
+              </span>
             </div>
             <button className="topbar-settings" onClick={showSettings}>
               <Settings size={16} />
@@ -620,7 +807,11 @@ function App() {
           ) : (
             <div className="message-list">
               {activeConversation?.messages.map((message, index) => (
-                <Message key={message.id ?? `${activeId}-${index}`} message={message} onOpenSettings={showSettings} />
+                <Message
+                  key={message.id ?? `${activeId}-${index}`}
+                  message={message}
+                  onOpenSettings={showSettings}
+                />
               ))}
             </div>
           )}
@@ -639,7 +830,11 @@ function App() {
             {(attachedFiles.length > 0 || attachmentsLoading) && (
               <div className="pending-attachments" aria-live="polite">
                 {attachedFiles.map((file, index) => (
-                  <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
+                  <span
+                    className="attachment-chip"
+                    key={`${file.name}-${index}`}
+                    title={file.name}
+                  >
                     <Paperclip size={12} />
                     <span>
                       {file.name}
@@ -658,52 +853,46 @@ function App() {
                     </button>
                   </span>
                 ))}
-                {attachmentsLoading && <span className="attachment-processing">Processing documents…</span>}
+                {attachmentsLoading && (
+                  <span className="attachment-processing">
+                    Processing documents…
+                  </span>
+                )}
               </div>
             )}
             {pendingApproval && (
               <section
                 className="composer-approval"
                 role="region"
-                aria-label="Pending tool approval"
+                aria-label="Action approval"
                 aria-live="polite"
               >
-                <div className="composer-approval-heading">
-                  <strong>
-                    Approval required ·{' '}
-                    {pendingApproval.source === 'chat'
-                      ? pendingApproval.request.toolName
-                      : 'terminal'}
-                  </strong>
-                  <span>Review this action before it runs.</span>
+                <div className="approval-intro">
+                  <span className="approval-icon" aria-hidden="true">
+                    <Shield size={16} />
+                  </span>
+                  <div>
+                    <strong>{getApprovalHeading(pendingApproval)}</strong>
+                    <p>{getApprovalDescription(pendingApproval)}</p>
+                  </div>
                 </div>
-                <pre>
-                  {pendingApproval.source === 'chat'
-                    ? pendingApproval.request.details
-                    : JSON.stringify(
-                        {
-                          workingDirectory:
-                            pendingApproval.request.workingDirectory,
-                          command: pendingApproval.request.command,
-                        },
-                        null,
-                        2,
-                      )}
-                </pre>
+                {approvalPreview && (
+                  <ApprovalPreviewContent preview={approvalPreview} />
+                )}
                 <div className="composer-approval-actions">
                   <button
                     type="button"
                     className="approval-deny"
                     onClick={() => void decideToolApproval('deny')}
                   >
-                    Deny
+                    Not now
                   </button>
                   <button
                     type="button"
                     className="approval-approve"
                     onClick={() => void decideToolApproval('approve')}
                   >
-                    Approve once
+                    Allow once
                   </button>
                 </div>
               </section>
@@ -860,9 +1049,14 @@ function App() {
                   }}
                   aria-expanded={modelMenuOpen}
                 >
-                  <Circle className={`model-dot${selectedProvider ? ' selected' : ''}`} size={8} />
+                  <Circle
+                    className={`model-dot${selectedProvider ? ' selected' : ''}`}
+                    size={8}
+                  />
                   <span>
-                    {selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : 'No model selected'}
+                    {selectedProvider
+                      ? `${selectedProvider.name} · ${selectedProvider.model}`
+                      : 'No model selected'}
                   </span>
                   <ChevronDown size={14} />
                 </button>
@@ -879,7 +1073,9 @@ function App() {
                         >
                           <span>{provider.name}</span>
                           <small>{provider.model}</small>
-                          {provider.id === selectedProviderId && <span className="model-current">Current</span>}
+                          {provider.id === selectedProviderId && (
+                            <span className="model-current">Current</span>
+                          )}
                         </button>
                       ))}
                     <button
@@ -908,7 +1104,12 @@ function App() {
                 ) : (
                   <>
                     <span className="enter-hint">Enter to send</span>
-                    <button type="submit" className="send-button" aria-label="Send message" title="Send message">
+                    <button
+                      type="submit"
+                      className="send-button"
+                      aria-label="Send message"
+                      title="Send message"
+                    >
                       <Send size={17} />
                     </button>
                   </>
@@ -916,7 +1117,9 @@ function App() {
               </div>
             </div>
           </form>
-          <div className="composer-caption">Chanakya can make mistakes. Check important information.</div>
+          <div className="composer-caption">
+            Chanakya can make mistakes. Check important information.
+          </div>
         </footer>
       </main>
 
@@ -937,6 +1140,64 @@ function App() {
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
       )}
+      {pendingUserQuestion && (
+        <div className="user-question-backdrop">
+          <section
+            className="user-question-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-question-heading"
+          >
+            <div className="user-question-header">
+              <span className="modal-kicker">A QUICK CLARIFICATION</span>
+              <h2 id="user-question-heading">
+                A few questions before I continue
+              </h2>
+              <p>
+                Answer what you can. Your answers will help me get this right.
+              </p>
+            </div>
+            <form
+              className="user-question-form"
+              onSubmit={submitUserQuestionAnswers}
+            >
+              <div className="user-question-list">
+                {pendingUserQuestion.questions.map((question) => (
+                  <UserQuestionField
+                    key={question.id}
+                    question={question}
+                    value={userQuestionAnswers[question.id]}
+                    onChange={(value) =>
+                      setUserQuestionAnswer(question.id, value)
+                    }
+                  />
+                ))}
+              </div>
+              {userQuestionError && (
+                <p className="user-question-error" role="alert">
+                  {userQuestionError}
+                </p>
+              )}
+              <div className="user-question-actions">
+                <button
+                  type="button"
+                  className="question-cancel"
+                  onClick={() => void stopGeneration()}
+                >
+                  Stop request
+                </button>
+                <button
+                  type="submit"
+                  className="question-submit"
+                  disabled={userQuestionSubmitting}
+                >
+                  {userQuestionSubmitting ? 'Sending…' : 'Submit answers'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
       <div className={`toast${toast ? ' visible' : ''}`} role="status">
         {toast}
       </div>
@@ -944,7 +1205,128 @@ function App() {
   );
 }
 
-function Welcome({ onConnect, onSuggestion }: { onConnect: () => void; onSuggestion: (prompt: string) => void }) {
+function UserQuestionField({
+  question,
+  value,
+  onChange,
+}: {
+  question: UserQuestion;
+  value: UserQuestionAnswerValue | undefined;
+  onChange: (value: UserQuestionAnswerValue) => void;
+}) {
+  const prompt = (
+    <legend>
+      {question.prompt}
+      {question.required && <span className="question-required">Required</span>}
+    </legend>
+  );
+  const description = question.description && (
+    <p className="question-description">{question.description}</p>
+  );
+
+  if (question.type === 'single-choice') {
+    return (
+      <fieldset className="user-question-field">
+        {prompt}
+        {description}
+        <div className="question-options">
+          {question.options.map((option) => (
+            <label className="question-option" key={option.value}>
+              <input
+                type="radio"
+                name={question.id}
+                value={option.value}
+                checked={value === option.value}
+                onChange={() => onChange(option.value)}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
+
+  if (question.type === 'multiple-choice') {
+    const selected = Array.isArray(value) ? value : [];
+    return (
+      <fieldset className="user-question-field">
+        {prompt}
+        {description}
+        <div className="question-options">
+          {question.options.map((option) => (
+            <label className="question-option" key={option.value}>
+              <input
+                type="checkbox"
+                checked={selected.includes(option.value)}
+                onChange={(event) =>
+                  onChange(
+                    event.currentTarget.checked
+                      ? [...selected, option.value]
+                      : selected.filter((item) => item !== option.value),
+                  )
+                }
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
+
+  if (question.type === 'text') {
+    return (
+      <fieldset className="user-question-field">
+        {prompt}
+        {description}
+        <textarea
+          aria-label={question.prompt}
+          aria-required={question.required}
+          value={typeof value === 'string' ? value : ''}
+          maxLength={4_000}
+          placeholder={question.placeholder}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+      </fieldset>
+    );
+  }
+
+  return (
+    <fieldset className="user-question-field">
+      {prompt}
+      {description}
+      <div className="question-options question-yes-no">
+        <label className="question-option">
+          <input
+            type="radio"
+            name={question.id}
+            checked={value === true}
+            onChange={() => onChange(true)}
+          />
+          <span>Yes</span>
+        </label>
+        <label className="question-option">
+          <input
+            type="radio"
+            name={question.id}
+            checked={value === false}
+            onChange={() => onChange(false)}
+          />
+          <span>No</span>
+        </label>
+      </div>
+    </fieldset>
+  );
+}
+
+function Welcome({
+  onConnect,
+  onSuggestion,
+}: {
+  onConnect: () => void;
+  onSuggestion: (prompt: string) => void;
+}) {
   return (
     <div className="welcome">
       <div className="welcome-orb">
@@ -969,7 +1351,11 @@ function Welcome({ onConnect, onSuggestion }: { onConnect: () => void; onSuggest
       </p>
       <div className="suggestion-grid">
         {suggestions.map(({ title, detail, prompt, icon: Icon, tone }) => (
-          <button className="suggestion" key={title} onClick={() => onSuggestion(prompt)}>
+          <button
+            className="suggestion"
+            key={title}
+            onClick={() => onSuggestion(prompt)}
+          >
             <span className={`suggestion-icon ${tone}`}>
               <Icon size={16} />
             </span>
@@ -986,7 +1372,8 @@ function Welcome({ onConnect, onSuggestion }: { onConnect: () => void; onSuggest
           <Zap size={15} />
         </span>
         <span>
-          First time here? <strong>Connect a model provider</strong> to get started.
+          First time here? <strong>Connect a model provider</strong> to get
+          started.
         </span>
         <ArrowUpRight size={14} />
       </button>
@@ -994,7 +1381,176 @@ function Welcome({ onConnect, onSuggestion }: { onConnect: () => void; onSuggest
   );
 }
 
-function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSettings: () => void }) {
+function getApprovalHeading(approval: PendingApproval): string {
+  if (approval.source === 'terminal') return 'Allow this command?';
+  switch (approval.request.toolName) {
+    case 'edit_file':
+      return 'Allow this file change?';
+    case 'write_file':
+      return 'Allow this file to be written?';
+    case 'terminal':
+      return 'Allow this command?';
+    default:
+      return 'Allow this action?';
+  }
+}
+
+function getApprovalDescription(approval: PendingApproval): string {
+  if (approval.source === 'terminal')
+    return 'Chanakya wants to run a command in this workspace.';
+  switch (approval.request.toolName) {
+    case 'edit_file':
+      return 'Review the proposed change before it is applied.';
+    case 'write_file':
+      return 'Review the file before it is created or replaced.';
+    case 'terminal':
+      return 'Review the command before it runs in this workspace.';
+    default:
+      return 'Review the details before this action runs.';
+  }
+}
+
+function getApprovalPreview(approval: PendingApproval): ApprovalPreview {
+  if (approval.source === 'terminal') {
+    return {
+      kind: 'command',
+      command: approval.request.command,
+      workingDirectory: approval.request.workingDirectory,
+    };
+  }
+
+  const newline = approval.request.details.indexOf('\n');
+  if (newline < 0)
+    return { kind: 'generic', details: approval.request.details };
+
+  let input: unknown;
+  try {
+    input = JSON.parse(approval.request.details.slice(newline + 1));
+  } catch {
+    return { kind: 'generic', details: approval.request.details };
+  }
+  if (!isRecord(input))
+    return { kind: 'generic', details: approval.request.details };
+
+  const path = readString(input, 'path');
+  if (approval.request.toolName === 'terminal') {
+    const command = readString(input, 'command');
+    return command
+      ? { kind: 'command', command }
+      : { kind: 'generic', details: approval.request.details };
+  }
+  if (approval.request.toolName === 'edit_file') {
+    const before = readString(input, 'old_string');
+    const after = readString(input, 'new_string');
+    return path && before
+      ? { kind: 'edit', path, before, after }
+      : { kind: 'generic', details: approval.request.details };
+  }
+  if (approval.request.toolName === 'write_file') {
+    const content = readString(input, 'content');
+    return path && typeof input.content === 'string'
+      ? { kind: 'write', path, content }
+      : { kind: 'generic', details: approval.request.details };
+  }
+  return { kind: 'generic', details: approval.request.details };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readString(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  return typeof value === 'string' ? value : '';
+}
+
+function ApprovalPreviewContent({ preview }: { preview: ApprovalPreview }) {
+  if (preview.kind === 'command') {
+    return (
+      <div className="approval-preview">
+        {preview.workingDirectory && (
+          <div className="approval-location">
+            <span>Workspace</span>
+            <code>{preview.workingDirectory}</code>
+          </div>
+        )}
+        <div className="approval-command">
+          <span>Command</span>
+          <pre>{preview.command}</pre>
+        </div>
+      </div>
+    );
+  }
+  if (preview.kind === 'edit') {
+    return (
+      <div className="approval-preview">
+        <div className="approval-location">
+          <span>File</span>
+          <code>{preview.path}</code>
+        </div>
+        <details className="approval-review">
+          <summary>Review changes</summary>
+          <div className="approval-diff">
+            <div>
+              <span>Before</span>
+              <pre>{preview.before}</pre>
+            </div>
+            <div>
+              <span>After</span>
+              <pre>{preview.after || '(empty)'}</pre>
+            </div>
+          </div>
+        </details>
+      </div>
+    );
+  }
+  if (preview.kind === 'write') {
+    return (
+      <div className="approval-preview">
+        <div className="approval-location">
+          <span>File</span>
+          <code>{preview.path}</code>
+        </div>
+        <details className="approval-review">
+          <summary>Review file contents</summary>
+          <pre>{preview.content}</pre>
+        </details>
+      </div>
+    );
+  }
+  return (
+    <div className="approval-preview">
+      <pre>{preview.details}</pre>
+    </div>
+  );
+}
+
+function formatElapsedDuration(seconds: number): string {
+  if (seconds === 0) return '<1s';
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+  return remainingSeconds ? `${minutes}m ${remainingSeconds}s` : `${minutes}m`;
+}
+
+function Message({
+  message,
+  onOpenSettings,
+}: {
+  message: ChatMessage;
+  onOpenSettings: () => void;
+}) {
+  const [currentTime, setCurrentTime] = useState(Date.now());
+  const hasActiveReasoning =
+    message.reasoningSegments?.some(
+      (segment) => segment.status === 'thinking',
+    ) ?? false;
+  useEffect(() => {
+    if (!hasActiveReasoning) return;
+    const interval = window.setInterval(() => setCurrentTime(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [hasActiveReasoning]);
+
   if (message.role === 'user') {
     return (
       <article className="message-row user">
@@ -1004,9 +1560,16 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
             You <span>Just now</span>
           </div>
           {message.attachments && message.attachments.length > 0 && (
-            <div className="message-attachments" aria-label="Attached documents">
+            <div
+              className="message-attachments"
+              aria-label="Attached documents"
+            >
               {message.attachments.map((file, index) => (
-                <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
+                <span
+                  className="attachment-chip"
+                  key={`${file.name}-${index}`}
+                  title={file.name}
+                >
                   <Paperclip size={12} />
                   <span>
                     {file.name}
@@ -1017,7 +1580,10 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
             </div>
           )}
           {message.content && (
-            <MarkdownContent content={message.content} className="user-markdown" />
+            <MarkdownContent
+              content={message.content}
+              className="user-markdown"
+            />
           )}
         </div>
       </article>
@@ -1032,11 +1598,9 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
       <div className="message-content">
         <div className="message-meta">
           Chanakya
-          {(message.agentStage || message.status === 'streaming') && (
+          {message.agentStage && (
             <span className={`agent-stage-label ${message.status ?? ''}`}>
-              {message.agentStage
-                ? getAgentStageLabel(message.agentStage, message.status)
-                : getCurrentActivityLabel(message)}
+              {getAgentStageLabel(message.agentStage, message.status)}
             </span>
           )}
           {message.modelInfo && (
@@ -1052,21 +1616,59 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
           <details className="agent-plan">
             <summary>
               <strong>Plan</strong>
-              <span>{message.status === 'streaming' ? 'View steps' : 'Ready'}</span>
+              <span>
+                {message.status === 'streaming' ? 'In progress' : 'View steps'}
+              </span>
             </summary>
-            <MarkdownContent content={message.plan} className="agent-plan-content" />
+            <MarkdownContent
+              content={message.plan}
+              className="agent-plan-content"
+            />
           </details>
         )}
+        {message.reasoningSegments?.map((segment) => {
+          const elapsedSeconds = Math.max(
+            0,
+            Math.floor(
+              ((segment.completedAt ?? currentTime) - segment.startedAt) / 1000,
+            ),
+          );
+          const label =
+            segment.status === 'thinking'
+              ? `Thinking… ${formatElapsedDuration(elapsedSeconds)}`
+              : `Thought for ${formatElapsedDuration(elapsedSeconds)}`;
+          return segment.status === 'thinking' ? (
+            <div className="thinking-summary streaming" key={segment.id}>
+              <span className="thinking-indicator" aria-hidden="true" />
+              <span>{label}</span>
+            </div>
+          ) : (
+            <details className="thinking-summary complete" key={segment.id}>
+              <summary>
+                <span className="thinking-indicator" aria-hidden="true" />
+                <span>{label}</span>
+                <span className="thinking-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </summary>
+              <p>{segment.text || 'Reasoning step finished.'}</p>
+            </details>
+          );
+        })}
         {message.toolActivities && message.toolActivities.length > 0 && (
-          <section className="tool-activity-list" aria-label="Agent tool activity">
+          <section
+            className="tool-activity-list"
+            aria-label="Agent tool activity"
+          >
             {message.toolActivities.map((activity) => (
-              <details
-                className="tool-activity"
-                key={activity.toolCallId}
-              >
+              <details className="tool-activity" key={activity.toolCallId}>
                 <summary>
-                  <span className="tool-activity-name">{getToolActivityLabel(activity)}</span>
-                  <span className={`tool-status ${activity.status}`}>{getToolStatusLabel(activity.status)}</span>
+                  <span className="tool-activity-name">
+                    {getToolActivityLabel(activity)}
+                  </span>
+                  <span className={`tool-status ${activity.status}`}>
+                    {getToolStatusLabel(activity.status)}
+                  </span>
                 </summary>
                 <div className="tool-activity-content">
                   <strong>Input</strong>
@@ -1088,15 +1690,47 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
             ))}
           </section>
         )}
-        {message.content && <MarkdownContent content={message.content} className="assistant-text" />}
-        {message.status === 'streaming' && !message.content && (
-          <div className="streaming-indicator">
-            <span />
-            <span />
-            <span />
-            <small>{getCurrentActivityLabel(message)}</small>
-          </div>
-        )}
+        {message.content &&
+          (message.mode === 'agent' ? (
+            <section className="agent-summary">
+              <div className="agent-summary-heading">
+                <strong>Summary</strong>
+                <div className="agent-work-stats">
+                  {message.agentStartedAt !== undefined &&
+                    message.agentCompletedAt !== undefined && (
+                      <span>
+                        Worked for{' '}
+                        {formatElapsedDuration(
+                          Math.max(
+                            0,
+                            Math.floor(
+                              (message.agentCompletedAt -
+                                message.agentStartedAt) /
+                                1000,
+                            ),
+                          ),
+                        )}
+                      </span>
+                    )}
+                  {message.agentStepCount !== undefined && (
+                    <span title="Completed model steps, including tool cycles">
+                      {message.agentStepCount}{' '}
+                      {message.agentStepCount === 1 ? 'step' : 'steps'}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <MarkdownContent
+                content={message.content}
+                className="assistant-text"
+              />
+            </section>
+          ) : (
+            <MarkdownContent
+              content={message.content}
+              className="assistant-text"
+            />
+          ))}
         {message.status === 'error' && (
           <div className="message-error">
             <strong>Couldn&apos;t generate a response.</strong>
@@ -1108,13 +1742,21 @@ function Message({ message, onOpenSettings }: { message: ChatMessage; onOpenSett
             )}
           </div>
         )}
-        {message.status === 'cancelled' && <div className="generation-cancelled">{message.error}</div>}
+        {message.status === 'cancelled' && (
+          <div className="generation-cancelled">{message.error}</div>
+        )}
       </div>
     </article>
   );
 }
 
-function MarkdownContent({ content, className }: { content: string; className: string }) {
+function MarkdownContent({
+  content,
+  className,
+}: {
+  content: string;
+  className: string;
+}) {
   return (
     <div className={`markdown-content ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
@@ -1122,8 +1764,12 @@ function MarkdownContent({ content, className }: { content: string; className: s
   );
 }
 
-function getAgentStageLabel(stage: AgentStage, status: ChatMessage['status']): string {
-  if (status === 'complete') return stage === 'summarizing' ? 'Done · summarized' : 'Done';
+function getAgentStageLabel(
+  stage: AgentStage,
+  status: ChatMessage['status'],
+): string {
+  if (status === 'complete')
+    return stage === 'summarizing' ? 'Done · summarized' : 'Done';
   if (status === 'error') return 'Stopped';
   if (status === 'cancelled') return 'Cancelled';
   switch (stage) {
@@ -1136,28 +1782,27 @@ function getAgentStageLabel(stage: AgentStage, status: ChatMessage['status']): s
   }
 }
 
-function getCurrentActivityLabel(message: ChatMessage): string {
-  const runningActivity = [...(message.toolActivities ?? [])].reverse().find((activity) =>
-    activity.status === 'running' || activity.status === 'awaiting-approval',
-  );
-  if (runningActivity) return getToolActivityLabel(runningActivity);
-  if (message.agentStage) return getAgentStageLabel(message.agentStage, message.status);
-  return 'Thinking';
-}
-
-function getToolActivityLabel(activity: NonNullable<ChatMessage['toolActivities']>[number]): string {
+function getToolActivityLabel(
+  activity: NonNullable<ChatMessage['toolActivities']>[number],
+): string {
   switch (activity.toolName) {
     case 'search_web':
-      return activity.status === 'complete' ? 'Searched online' : 'Searching online';
+      return activity.status === 'complete'
+        ? 'Searched online'
+        : 'Searching online';
     case 'read_file':
       return activity.status === 'complete' ? 'Read file' : 'Reading file';
     case 'write_file':
     case 'edit_file':
       return activity.status === 'complete' ? 'Updated file' : 'Writing file';
     case 'list_files':
-      return activity.status === 'complete' ? 'Reviewed files' : 'Reviewing files';
+      return activity.status === 'complete'
+        ? 'Reviewed files'
+        : 'Reviewing files';
     case 'get_environment':
-      return activity.status === 'complete' ? 'Checked environment' : 'Checking environment';
+      return activity.status === 'complete'
+        ? 'Checked environment'
+        : 'Checking environment';
     case 'terminal':
       return activity.status === 'complete' ? 'Ran command' : 'Running command';
     default:
@@ -1165,7 +1810,9 @@ function getToolActivityLabel(activity: NonNullable<ChatMessage['toolActivities'
   }
 }
 
-function getToolStatusLabel(status: NonNullable<ChatMessage['toolActivities']>[number]['status']): string {
+function getToolStatusLabel(
+  status: NonNullable<ChatMessage['toolActivities']>[number]['status'],
+): string {
   switch (status) {
     case 'running':
       return 'Running';
@@ -1244,7 +1891,9 @@ function SettingsModal({
   async function updateEnabled(provider: Provider, enabled: boolean) {
     setActionError('');
     try {
-      onSettingsChange(await window.chanakya.providers.setEnabled(provider.id, enabled));
+      onSettingsChange(
+        await window.chanakya.providers.setEnabled(provider.id, enabled),
+      );
     } catch (updateError) {
       setActionError(getErrorMessage(updateError));
     }
@@ -1257,26 +1906,37 @@ function SettingsModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+      <section
+        className="settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-heading"
+      >
         <div className="modal-header">
           <div>
             <span className="modal-kicker">PREFERENCES</span>
             <h2 id="settings-heading">Settings</h2>
           </div>
-          <button className="icon-button modal-close" onClick={onClose} aria-label="Close settings">
+          <button
+            className="icon-button modal-close"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
             <X size={18} />
           </button>
         </div>
         <div className="settings-tabs">
-          {(['providers', 'search', 'models', 'general'] as const).map((tab) => (
-            <button
-              className={`settings-tab${activeTab === tab ? ' active' : ''}`}
-              key={tab}
-              onClick={() => onSelectTab(tab)}
-            >
-              {tab[0].toUpperCase() + tab.slice(1)}
-            </button>
-          ))}
+          {(['providers', 'search', 'models', 'general'] as const).map(
+            (tab) => (
+              <button
+                className={`settings-tab${activeTab === tab ? ' active' : ''}`}
+                key={tab}
+                onClick={() => onSelectTab(tab)}
+              >
+                {tab[0].toUpperCase() + tab.slice(1)}
+              </button>
+            ),
+          )}
         </div>
         <div className="settings-content">
           {activeTab === 'providers' && (
@@ -1285,8 +1945,9 @@ function SettingsModal({
                 <div>
                   <h3>Provider configurations</h3>
                   <p>
-                    API keys are encrypted with your operating system&apos;s secure credential storage. Saved keys are
-                    never sent back to the UI.
+                    API keys are encrypted with your operating system&apos;s
+                    secure credential storage. Saved keys are never sent back to
+                    the UI.
                   </p>
                 </div>
                 <button
@@ -1300,7 +1961,9 @@ function SettingsModal({
                   <Plus size={14} /> Add provider
                 </button>
               </div>
-              {(error || actionError) && <div className="settings-error">{actionError || error}</div>}
+              {(error || actionError) && (
+                <div className="settings-error">{actionError || error}</div>
+              )}
               {loading ? (
                 <div className="settings-loading">Loading providers…</div>
               ) : settings.providers.length === 0 && !creating ? (
@@ -1315,23 +1978,34 @@ function SettingsModal({
                     <div className="provider-card" key={provider.id}>
                       <div className="provider-card-main">
                         <span className={`provider-logo ${provider.kind}`}>
-                          {providerKinds.find((item) => item.kind === provider.kind)?.name.slice(0, 1) ?? 'P'}
+                          {providerKinds
+                            .find((item) => item.kind === provider.kind)
+                            ?.name.slice(0, 1) ?? 'P'}
                         </span>
                         <span className="provider-info">
                           <strong>{provider.name}</strong>
                           <small>{provider.model}</small>
                         </span>
                         <span className="provider-status">
-                          {!provider.enabled ? 'Disabled' : provider.hasApiKey ? 'Key saved' : 'No API key'}
+                          {!provider.enabled
+                            ? 'Disabled'
+                            : provider.hasApiKey
+                              ? 'Key saved'
+                              : 'No API key'}
                         </span>
                       </div>
                       <div className="provider-actions">
                         <button
                           className="provider-action"
                           onClick={() => onSelectProvider(provider.id)}
-                          disabled={!provider.enabled || settings.selectedProviderId === provider.id}
+                          disabled={
+                            !provider.enabled ||
+                            settings.selectedProviderId === provider.id
+                          }
                         >
-                          {settings.selectedProviderId === provider.id ? 'Selected' : 'Use model'}
+                          {settings.selectedProviderId === provider.id
+                            ? 'Selected'
+                            : 'Use model'}
                         </button>
                         <button
                           className="provider-action"
@@ -1345,11 +2019,16 @@ function SettingsModal({
                         </button>
                         <button
                           className="provider-action"
-                          onClick={() => void updateEnabled(provider, !provider.enabled)}
+                          onClick={() =>
+                            void updateEnabled(provider, !provider.enabled)
+                          }
                         >
                           {provider.enabled ? 'Disable' : 'Enable'}
                         </button>
-                        <button className="provider-action danger" onClick={() => void removeProvider(provider.id)}>
+                        <button
+                          className="provider-action danger"
+                          onClick={() => void removeProvider(provider.id)}
+                        >
                           Remove
                         </button>
                       </div>
@@ -1378,7 +2057,8 @@ function SettingsModal({
                 <div>
                   <h3>Web search</h3>
                   <p>
-                    Connect an HTTP search endpoint. Custom headers are encrypted and never returned to the UI.
+                    Connect an HTTP search endpoint. Custom headers are
+                    encrypted and never returned to the UI.
                   </p>
                 </div>
               </div>
@@ -1399,13 +2079,19 @@ function SettingsModal({
             <section className="settings-section">
               <div className="settings-intro">
                 <h3>Choose a model</h3>
-                <p>Select a configured provider and model for new conversations.</p>
+                <p>
+                  Select a configured provider and model for new conversations.
+                </p>
               </div>
               {error && <div className="settings-error">{error}</div>}
-              {settings.providers.filter((provider) => provider.enabled).length === 0 ? (
+              {settings.providers.filter((provider) => provider.enabled)
+                .length === 0 ? (
                 <div className="provider-empty">
                   <span>No enabled models yet.</span>
-                  <button className="inline-settings" onClick={() => onSelectTab('providers')}>
+                  <button
+                    className="inline-settings"
+                    onClick={() => onSelectTab('providers')}
+                  >
                     Configure a provider
                   </button>
                 </div>
@@ -1424,7 +2110,9 @@ function SettingsModal({
                           <small>{provider.model}</small>
                         </span>
                         <span className="model-setting-status">
-                          {settings.selectedProviderId === provider.id ? 'Current model' : 'Select'}
+                          {settings.selectedProviderId === provider.id
+                            ? 'Current model'
+                            : 'Select'}
                         </span>
                       </button>
                     ))}
@@ -1437,8 +2125,8 @@ function SettingsModal({
               <div className="settings-intro">
                 <h3>Local data</h3>
                 <p>
-                  Conversations are saved in this app on this device. Provider credentials are stored separately using
-                  OS encryption.
+                  Conversations are saved in this app on this device. Provider
+                  credentials are stored separately using OS encryption.
                 </p>
               </div>
             </section>
@@ -1478,7 +2166,9 @@ function SearchProviderForm({
   const [url, setUrl] = useState(settings.url ?? '');
   const [customHeaders, setCustomHeaders] = useState('');
   const [enabled, setEnabled] = useState(settings.enabled);
-  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(settings.allowPrivateNetwork);
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(
+    settings.allowPrivateNetwork,
+  );
   const [formError, setFormError] = useState('');
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1489,7 +2179,9 @@ function SearchProviderForm({
       try {
         const parsed: unknown = JSON.parse(customHeaders);
         if (!isStringRecord(parsed)) {
-          setFormError('Custom headers must be a JSON object with string values.');
+          setFormError(
+            'Custom headers must be a JSON object with string values.',
+          );
           return;
         }
         parsedHeaders = parsed;
@@ -1521,7 +2213,8 @@ function SearchProviderForm({
         />
       </label>
       <label className="settings-field">
-        Custom headers (optional JSON) {settings.hasCustomHeaders && <span>(saved securely)</span>}
+        Custom headers (optional JSON){' '}
+        {settings.hasCustomHeaders && <span>(saved securely)</span>}
         <textarea
           rows={3}
           value={customHeaders}
@@ -1545,10 +2238,16 @@ function SearchProviderForm({
         </span>
       </label>
       <label className="private-network-option enabled-option">
-        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />
         <span>Enable web search</span>
       </label>
-      {(formError || error) && <div className="settings-error">{formError || error}</div>}
+      {(formError || error) && (
+        <div className="settings-error">{formError || error}</div>
+      )}
       <div className="provider-form-actions">
         <button type="submit" className="done-button" disabled={saving}>
           {saving ? 'Saving…' : 'Save search provider'}
@@ -1575,12 +2274,16 @@ function ProviderForm({
   const defaults = providerKinds.find((item) => item.kind === initialKind);
   const [kind, setKind] = useState<ProviderKind>(initialKind);
   const [name, setName] = useState(provider?.name ?? defaults?.name ?? '');
-  const [model, setModel] = useState(provider?.model ?? defaults?.defaultModel ?? '');
+  const [model, setModel] = useState(
+    provider?.model ?? defaults?.defaultModel ?? '',
+  );
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '');
   const [customHeaders, setCustomHeaders] = useState('');
   const [enabled, setEnabled] = useState(provider?.enabled ?? true);
-  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(provider?.allowPrivateNetwork ?? false);
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(
+    provider?.allowPrivateNetwork ?? false,
+  );
   const [formError, setFormError] = useState('');
 
   function changeKind(nextKind: ProviderKind) {
@@ -1599,7 +2302,9 @@ function ProviderForm({
       try {
         const parsed: unknown = JSON.parse(customHeaders);
         if (!isStringRecord(parsed)) {
-          setFormError('Custom headers must be a JSON object with string values.');
+          setFormError(
+            'Custom headers must be a JSON object with string values.',
+          );
           return;
         }
         parsedHeaders = parsed;
@@ -1627,16 +2332,26 @@ function ProviderForm({
     <form className="provider-form" onSubmit={submit}>
       <div className="provider-form-heading">
         <div>
-          <span className="modal-kicker">{provider ? 'EDIT PROVIDER' : 'NEW PROVIDER'}</span>
+          <span className="modal-kicker">
+            {provider ? 'EDIT PROVIDER' : 'NEW PROVIDER'}
+          </span>
           <h3>{provider ? 'Update configuration' : 'Add a provider'}</h3>
         </div>
-        <button type="button" className="icon-button modal-close" onClick={onCancel} aria-label="Close provider form">
+        <button
+          type="button"
+          className="icon-button modal-close"
+          onClick={onCancel}
+          aria-label="Close provider form"
+        >
           <X size={16} />
         </button>
       </div>
       <label className="settings-field">
         Provider
-        <select value={kind} onChange={(event) => changeKind(event.target.value as ProviderKind)}>
+        <select
+          value={kind}
+          onChange={(event) => changeKind(event.target.value as ProviderKind)}
+        >
           {providerKinds.map((option) => (
             <option value={option.kind} key={option.kind}>
               {option.name}
@@ -1687,7 +2402,9 @@ function ProviderForm({
             />
             <span>
               Allow a local/private network endpoint
-              <small>Only enable this for a self-hosted endpoint you trust.</small>
+              <small>
+                Only enable this for a self-hosted endpoint you trust.
+              </small>
             </span>
           </label>
         </>
@@ -1723,12 +2440,23 @@ function ProviderForm({
         />
       </label>
       <label className="private-network-option enabled-option">
-        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />
         <span>Enable this provider</span>
       </label>
-      {(formError || error) && <div className="settings-error">{formError || error}</div>}
+      {(formError || error) && (
+        <div className="settings-error">{formError || error}</div>
+      )}
       <div className="provider-form-actions">
-        <button type="button" className="provider-action" onClick={onCancel} disabled={saving}>
+        <button
+          type="button"
+          className="provider-action"
+          onClick={onCancel}
+          disabled={saving}
+        >
           Cancel
         </button>
         <button type="submit" className="done-button" disabled={saving}>

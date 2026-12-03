@@ -8,6 +8,7 @@ import {
   chatChannels,
   sendMessageInputSchema,
   toolApprovalDecisionSchema,
+  userQuestionAnswerInputSchema,
 } from '../shared/chat-contracts';
 import { assertTrustedSender } from './provider-ipc';
 
@@ -93,6 +94,21 @@ export function registerChatIpc(
         input.runId,
         input.approvalId,
         input.decision,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    chatChannels.answerUserQuestions,
+    async (event, rawInput: unknown) => {
+      assertTrustedChatSender(event, isTrustedSender);
+      const input = userQuestionAnswerInputSchema.parse(rawInput);
+      const owner = runOwners.get(input.runId);
+      if (!owner || owner.sender.id !== event.sender.id) return false;
+      return agent.answerUserQuestions(
+        input.runId,
+        input.requestId,
+        input.answers,
       );
     },
   );

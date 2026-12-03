@@ -8,6 +8,7 @@ import type {
   AgentEvent,
   SendMessageInput,
   ToolApprovalDecisionInput,
+  UserQuestionAnswerInput,
 } from './chat-contracts';
 import type {
   TerminalApprovalDecision,
@@ -24,6 +25,7 @@ export type DesktopApi = {
     sendMessage: (input: SendMessageInput) => Promise<void>;
     cancelRun: (runId: string) => Promise<boolean>;
     decideToolApproval: (input: ToolApprovalDecisionInput) => Promise<boolean>;
+    answerUserQuestions: (input: UserQuestionAnswerInput) => Promise<boolean>;
     subscribe: (listener: (event: AgentEvent) => void) => () => void;
   };
   providers: {

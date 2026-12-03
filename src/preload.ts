@@ -20,6 +20,7 @@ import {
   chatChannels,
   sendMessageInputSchema,
   toolApprovalDecisionSchema,
+  userQuestionAnswerInputSchema,
 } from './shared/chat-contracts';
 import type { DesktopApi } from './shared/desktop-api';
 import {
@@ -63,6 +64,13 @@ const api: DesktopApi = {
         await ipcRenderer.invoke(
           chatChannels.decideToolApproval,
           toolApprovalDecisionSchema.parse(input),
+        ),
+      ),
+    answerUserQuestions: async (input) =>
+      Boolean(
+        await ipcRenderer.invoke(
+          chatChannels.answerUserQuestions,
+          userQuestionAnswerInputSchema.parse(input),
         ),
       ),
     subscribe: (listener) => {

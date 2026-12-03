@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
   AgentStage,
+  ChatMode,
   ModelInfo,
+  ReasoningSegment,
   ToolActivity,
   ToolPermissionMode,
 } from '../shared/chat-contracts';
@@ -15,10 +17,15 @@ export type ChatMessage = {
   attachments?: AttachedFile[];
   status?: 'streaming' | 'complete' | 'error' | 'cancelled';
   error?: string;
+  mode?: ChatMode;
+  agentStartedAt?: number;
+  agentCompletedAt?: number;
+  agentStepCount?: number;
   agentStage?: AgentStage;
   plan?: string;
   modelInfo?: ModelInfo;
   toolActivities?: ToolActivity[];
+  reasoningSegments?: ReasoningSegment[];
 };
 
 export type Conversation = {
@@ -49,12 +56,19 @@ type ChatStore = {
     provider: SelectedProvider | null,
     attachments?: AttachedFile[],
     toolPermissionMode?: ToolPermissionMode,
+    mode?: ChatMode,
   ) => { conversationId: string; assistantMessageId: string } | null;
   appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
   setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
+  setAssistantAgentStepCount: (conversationId: string, messageId: string, stepCount: number) => void;
   setAssistantPlan: (conversationId: string, messageId: string, plan: string) => void;
   setAssistantModelInfo: (conversationId: string, messageId: string, modelInfo: ModelInfo) => void;
   upsertAssistantToolActivity: (conversationId: string, messageId: string, activity: ToolActivity) => void;
+  upsertAssistantReasoningSegment: (
+    conversationId: string,
+    messageId: string,
+    activity: ReasoningSegment,
+  ) => void;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
   failAssistantMessage: (conversationId: string, messageId: string, error: string) => void;
   cancelAssistantMessage: (conversationId: string, messageId: string) => void;
@@ -106,6 +120,7 @@ export const useChatStore = create<ChatStore>()(
         provider,
         attachments = [],
         toolPermissionMode = 'ask',
+        mode = 'quick-assist',
       ) => {
         let result: {
           conversationId: string;
@@ -140,6 +155,10 @@ export const useChatStore = create<ChatStore>()(
                 role: 'assistant',
                 content: '',
                 status: provider ? 'streaming' : 'error',
+                mode,
+                ...(provider && mode === 'agent'
+                  ? { agentStartedAt: Date.now(), agentStepCount: 0 }
+                  : {}),
                 ...(!provider
                   ? {
                       error: 'No model is selected. Choose a provider from the model menu.',
@@ -180,6 +199,19 @@ export const useChatStore = create<ChatStore>()(
                   ...conversation,
                   messages: conversation.messages.map((message) =>
                     message.id === messageId ? { ...message, agentStage: stage } : message,
+                  ),
+                }
+              : conversation,
+          ),
+        })),
+      setAssistantAgentStepCount: (conversationId, messageId, stepCount) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) =>
+                    message.id === messageId ? { ...message, agentStepCount: stepCount } : message,
                   ),
                 }
               : conversation,
@@ -233,6 +265,28 @@ export const useChatStore = create<ChatStore>()(
               : conversation,
           ),
         })),
+      upsertAssistantReasoningSegment: (conversationId, messageId, activity) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) => {
+                    if (message.id !== messageId) return message;
+                    const segments = message.reasoningSegments ?? [];
+                    const existingIndex = segments.findIndex((item) => item.id === activity.id);
+                    return {
+                      ...message,
+                      reasoningSegments:
+                        existingIndex < 0
+                          ? [...segments, activity]
+                          : segments.map((item, index) => (index === existingIndex ? activity : item)),
+                    };
+                  }),
+                }
+              : conversation,
+          ),
+        })),
       completeAssistantMessage: (conversationId, messageId) =>
         set((state) => ({
           conversations: state.conversations.map((conversation) =>
@@ -241,7 +295,13 @@ export const useChatStore = create<ChatStore>()(
                   ...conversation,
                   messages: conversation.messages.map((message) =>
                     message.id === messageId && message.status === 'streaming'
-                      ? { ...message, status: 'complete' }
+                      ? {
+                          ...message,
+                          status: 'complete',
+                          ...(message.agentStartedAt !== undefined
+                            ? { agentCompletedAt: Date.now() }
+                            : {}),
+                        }
                       : message,
                   ),
                 }
@@ -255,7 +315,16 @@ export const useChatStore = create<ChatStore>()(
               ? {
                   ...conversation,
                   messages: conversation.messages.map((message) =>
-                    message.id === messageId ? { ...message, status: 'error', error } : message,
+                    message.id === messageId
+                      ? {
+                          ...message,
+                          status: 'error',
+                          error,
+                          ...(message.agentStartedAt !== undefined
+                            ? { agentCompletedAt: Date.now() }
+                            : {}),
+                        }
+                      : message,
                   ),
                 }
               : conversation,
@@ -273,6 +342,9 @@ export const useChatStore = create<ChatStore>()(
                           ...message,
                           status: 'cancelled',
                           error: 'Generation stopped.',
+                          ...(message.agentStartedAt !== undefined
+                            ? { agentCompletedAt: Date.now() }
+                            : {}),
                         }
                       : message,
                   ),

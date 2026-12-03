@@ -1,7 +1,8 @@
 import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
 import { NODES, type ToolPermissionMode } from '../../shared/chat-contracts';
-import type { ToolApprovalRequester, ToolRuntime } from '../../shared/tools-contracts';
+import type { ToolApprovalRequester, ToolRuntime, UserQuestionRequester } from '../../shared/tools-contracts';
+import { askUserToolInputSchema, askUserToolOutputSchema } from './ask-user.tool';
 import { environmentToolInputSchema, environmentToolOutputSchema } from './environment.tool';
 import { searchToolInputSchema, searchToolOutputSchema } from './search.tool';
 import { scrapeWebToolInputSchema, scrapeWebToolOutputSchema } from './web-scraper.tool';
@@ -26,6 +27,7 @@ type ToolRegistryContext = {
   conversationId: string;
   signal: AbortSignal;
   requestApproval: ToolApprovalRequester;
+  requestUserQuestions: UserQuestionRequester;
   internetEnabled: boolean;
   toolPermissionMode: ToolPermissionMode;
 };
@@ -50,6 +52,27 @@ const toolsRegistry = {
         environmentToolOutputSchema,
         context,
       ),
+  },
+  ask_user: {
+    scopes: ['chat'],
+    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      tool({
+        description:
+          'Ask the user a structured set of clarification questions when important information is missing. Ask only what is needed, group related questions into one call, and wait for the user answers before continuing. Use single-choice, multiple-choice, text, or yes-no question types.',
+        inputSchema: askUserToolInputSchema,
+        outputSchema: askUserToolOutputSchema,
+        execute: async ({ questions }, options) => ({
+          answers: await context.requestUserQuestions(
+            { requestId: options.toolCallId, questions },
+            {
+              signal: options.abortSignal ?? context.signal,
+              runId: context.runId,
+              conversationId: context.conversationId,
+            },
+          ),
+        }),
+      }),
   },
   terminal: {
     scopes: ['chat'],

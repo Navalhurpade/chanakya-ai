@@ -1,3 +1,5 @@
+import type { UserQuestion, UserQuestionAnswer } from './chat-contracts';
+
 export type ToolExecutionContext = {
   signal: AbortSignal;
   runId?: string;
@@ -15,7 +17,10 @@ export type ToolExecutionResult = {
 };
 
 export interface ToolRuntime {
-  execute(invocation: ToolInvocation, context: ToolExecutionContext): Promise<ToolExecutionResult>;
+  execute(
+    invocation: ToolInvocation,
+    context: ToolExecutionContext,
+  ): Promise<ToolExecutionResult>;
 }
 
 export type ToolApprovalDecision = 'approved' | 'denied';
@@ -32,3 +37,8 @@ export type ToolApprovalRequester = (
   request: ToolApprovalRequest,
   context: ToolExecutionContext,
 ) => Promise<ToolApprovalDecision>;
+
+export type UserQuestionRequester = (
+  request: { requestId: string; questions: UserQuestion[] },
+  context: ToolExecutionContext,
+) => Promise<UserQuestionAnswer[]>;
