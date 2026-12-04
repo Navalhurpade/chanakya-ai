@@ -1,0 +1,176 @@
+/* Timeline Styles - Fluent-inspired compact vertical timeline */
+.tool-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 6px;
+  padding-left: 20px;
+  position: relative;
+}
+
+/* Vertical timeline line */
+.tool-activity-list::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 4px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--timeline-line, var(--line));
+}
+
+/* Timeline dot for each activity */
+.tool-activity::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1px solid var(--card);
+  top: 0;
+  box-shadow: 0 0 4px rgba(40, 215, 141, 0.2);
+}
+
+.tool-activity {
+  overflow: hidden;
+  border: 0;
+}
+
+.tool-activity > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 0;
+  color: #aebbb2;
+  cursor: pointer;
+  font-size: 10px;
+  list-style: none;
+  transition: color 0.15s ease;
+}
+
+.tool-activity > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-activity:hover > summary {
+  color: var(--text);
+}
+
+.tool-activity-icon {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--accent);
+  background: var(--card);
+  font-size: 10px;
+}
+
+/* Status color indicators on icon background */
+.tool-activity:has(.tool-status.running) > summary .tool-activity-icon,
+.tool-activity:has(.tool-status.awaiting-approval)
+  > summary
+  .tool-activity-icon {
+  color: #e4c27f;
+}
+
+.tool-activity:has(.tool-status.complete) > summary .tool-activity-icon {
+  color: #85d9a8;
+}
+
+.tool-activity:has(.tool-status.error) > summary .tool-activity-icon {
+  color: #e69b92;
+}
+
+/* Chevron indicator */
+.tool-activity > summary::after {
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-right: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  content: '';
+  transition: transform 0.15s ease;
+  transform: rotate(-45deg);
+}
+
+.tool-activity[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.tool-activity[open] > summary {
+  color: var(--text);
+}
+
+.tool-activity-name {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-status {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #8d9991;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.tool-status.running,
+.tool-status.awaiting-approval {
+  color: #e4c27f;
+}
+
+.tool-status.complete {
+  color: #85d9a8;
+}
+
+.tool-status.error,
+.tool-error-label {
+  color: #e69b92;
+}
+
+.tool-activity-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 4px 15px;
+  padding: 6px 8px;
+  border-left: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.015);
+  border-radius: 0 6px 6px 0;
+}
+
+.tool-activity-content > strong {
+  color: #98a69d;
+  font-size: 8px;
+  font-weight: 600;
+}
+
+.tool-activity-content > pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0 0 4px;
+  padding: 7px;
+  border: 1px solid rgba(224, 240, 232, 0.08);
+  border-radius: 5px;
+  color: #b7c4bb;
+  background: rgba(0, 0, 0, 0.15);
+  font:
+    9px/1.45 Consolas,
+    'Courier New',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-activity-content > .tool-error-output {
+  color: #e6aaa1;
+}

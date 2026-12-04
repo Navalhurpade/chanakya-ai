@@ -5,6 +5,7 @@ import {
   Circle,
   Eye,
   Globe,
+  Lightbulb,
   MessageCircle,
   MoreHorizontal,
   Paperclip,
@@ -16,8 +17,16 @@ import {
   Shield,
   Square,
   Sparkles,
+  Sun,
   X,
   Zap,
+  Terminal,
+  FileText,
+  Save,
+  List,
+  CheckCircle,
+  AlertCircle,
+  Play,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -205,6 +214,27 @@ function App() {
   const [userQuestionError, setUserQuestionError] = useState('');
   const [userQuestionSubmitting, setUserQuestionSubmitting] = useState(false);
   const pendingApproval = approvalQueue[0] ?? null;
+
+  // Theme state
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    const root = document.documentElement;
+    if (nextTheme === 'light') {
+      root.setAttribute('data-theme', 'light');
+      root.style.setProperty('color-scheme', 'light');
+    } else {
+      root.removeAttribute('data-theme');
+      root.style.setProperty('color-scheme', 'dark');
+    }
+  };
+  // Set initial theme (dark mode) on mount
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('color-scheme', 'dark');
+  }, []);
+
   const approvalPreview = pendingApproval
     ? getApprovalPreview(pendingApproval)
     : null;
@@ -782,6 +812,18 @@ function App() {
                   : 'No model selected'}
               </span>
             </div>
+            <button
+              className="topbar-settings theme-toggle"
+              onClick={toggleTheme}
+              title={
+                theme === 'dark'
+                  ? 'Switch to light mode'
+                  : 'Switch to dark mode'
+              }
+            >
+              {theme === 'dark' ? <Lightbulb size={16} /> : <Sun size={16} />}
+              <span>Theme</span>
+            </button>
             <button className="topbar-settings" onClick={showSettings}>
               <Settings size={16} />
               <span>Settings</span>
@@ -1642,10 +1684,14 @@ function Message({
             {message.toolActivities.map((activity) => (
               <details className="tool-activity" key={activity.toolCallId}>
                 <summary>
+                  <span className="tool-activity-icon">
+                    {getToolActivityIcon(activity.toolName)}
+                  </span>
                   <span className="tool-activity-name">
                     {getToolActivityLabel(activity)}
                   </span>
                   <span className={`tool-status ${activity.status}`}>
+                    {getToolStatusIcon(activity.status)}{' '}
                     {getToolStatusLabel(activity.status)}
                   </span>
                 </summary>
@@ -1800,18 +1846,51 @@ function getToolActivityLabel(
   }
 }
 
+function getToolActivityIcon(toolName: string) {
+  switch (toolName) {
+    case 'search_web':
+      return <Globe size={12} />;
+    case 'read_file':
+      return <FileText size={12} />;
+    case 'write_file':
+    case 'edit_file':
+      return <Save size={12} />;
+    case 'list_files':
+      return <List size={12} />;
+    case 'terminal':
+      return <Terminal size={12} />;
+    default:
+      return <Sparkles size={12} />;
+  }
+}
+
+function getToolStatusIcon(status: string) {
+  switch (status) {
+    case 'complete':
+      return <CheckCircle size={10} />;
+    case 'error':
+      return <AlertCircle size={10} />;
+    case 'running':
+    case 'awaiting-approval':
+    default:
+      return <Play size={10} />;
+  }
+}
+
 function getToolStatusLabel(
   status: NonNullable<ChatMessage['toolActivities']>[number]['status'],
 ): string {
   switch (status) {
-    case 'running':
-      return 'Running';
-    case 'awaiting-approval':
-      return 'Needs approval';
     case 'complete':
-      return 'Complete';
+      return 'done';
     case 'error':
-      return 'Failed';
+      return 'error';
+    case 'running':
+      return 'running';
+    case 'awaiting-approval':
+      return 'waiting';
+    default:
+      return status;
   }
 }
 
