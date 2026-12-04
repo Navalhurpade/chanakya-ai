@@ -2,8 +2,8 @@
 .tool-activity-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin: 4px 0 6px;
+  gap: 10px;
+  margin: 6px 0 10px;
   padding-left: 20px;
   position: relative;
 }
@@ -42,7 +42,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px 2px 0;
+  padding: 4px 4px 4px 0;
   color: #aebbb2;
   cursor: pointer;
   font-size: 10px;

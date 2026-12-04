@@ -75,6 +75,16 @@ import { useChatStore } from './stores/chat-store';
 import './index.css';
 
 type SettingsTab = 'providers' | 'search' | 'models' | 'general';
+type AccentPreset = { name: string; color: string };
+const ACCENT_PRESETS: AccentPreset[] = [
+  { name: 'Emerald', color: '#0f9f68' },
+  { name: 'Blue', color: '#2563eb' },
+  { name: 'Violet', color: '#7c3aed' },
+  { name: 'Amber', color: '#b45309' },
+  { name: 'Rose', color: '#e11d48' },
+];
+const DEFAULT_ACCENT = ACCENT_PRESETS[0].color;
+
 type ActiveChatRun = {
   runId: string;
   conversationId: string;
@@ -159,6 +169,56 @@ function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong.';
 }
 
+function isHexColor(value: string | null): value is string {
+  return value !== null && /^#[\da-f]{6}$/i.test(value);
+}
+
+function getThemeAccent(color: string, theme: 'dark' | 'light'): string {
+  const channels = color.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i);
+  if (!channels) return DEFAULT_ACCENT;
+  const rgb = channels.slice(1).map((channel) => Number.parseInt(channel, 16));
+  const background = theme === 'dark' ? [11, 14, 13] : [255, 255, 255];
+  const luminance = (values: number[]) =>
+    values
+      .map((value) => {
+        const channel = value / 255;
+        return channel <= 0.04045
+          ? channel / 12.92
+          : ((channel + 0.055) / 1.055) ** 2.4;
+      })
+      .reduce(
+        (total, channel, index) =>
+          total + channel * [0.2126, 0.7152, 0.0722][index],
+        0,
+      );
+  const contrast = (values: number[]) => {
+    const [lighter, darker] = [luminance(values), luminance(background)].sort(
+      (a, b) => b - a,
+    );
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+  if (contrast(rgb) >= 4.5) return color;
+
+  const target = theme === 'dark' ? 255 : 0;
+  let low = 0;
+  let high = 1;
+  for (let iteration = 0; iteration < 20; iteration += 1) {
+    const mix = (low + high) / 2;
+    const candidate = rgb.map((channel) =>
+      Math.round(channel + (target - channel) * mix),
+    );
+    if (contrast(candidate) >= 4.5) high = mix;
+    else low = mix;
+  }
+  return `#${rgb
+    .map((channel) =>
+      Math.round(channel + (target - channel) * high)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
 function getConversationTitle(
   conversation: { messages: ChatMessage[] } | undefined,
 ) {
@@ -215,25 +275,29 @@ function App() {
   const [userQuestionSubmitting, setUserQuestionSubmitting] = useState(false);
   const pendingApproval = approvalQueue[0] ?? null;
 
-  // Theme state
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    localStorage.getItem('chanakya-theme') === 'light' ? 'light' : 'dark',
+  );
+  const [accentColor, setAccentColor] = useState(() => {
+    const savedAccent = localStorage.getItem('chanakya-accent');
+    return isHexColor(savedAccent) ? savedAccent : DEFAULT_ACCENT;
+  });
   const toggleTheme = () => {
-    const nextTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(nextTheme);
+    setTheme((currentTheme) => (currentTheme === 'dark' ? 'light' : 'dark'));
+  };
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    if (nextTheme === 'light') {
+    localStorage.setItem('chanakya-theme', theme);
+    localStorage.setItem('chanakya-accent', accentColor);
+    root.style.setProperty('--accent', getThemeAccent(accentColor, theme));
+    if (theme === 'light') {
       root.setAttribute('data-theme', 'light');
       root.style.setProperty('color-scheme', 'light');
     } else {
       root.removeAttribute('data-theme');
       root.style.setProperty('color-scheme', 'dark');
     }
-  };
-  // Set initial theme (dark mode) on mount
-  useEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('color-scheme', 'dark');
-  }, []);
+  }, [theme, accentColor]);
 
   const approvalPreview = pendingApproval
     ? getApprovalPreview(pendingApproval)
@@ -1163,6 +1227,7 @@ function App() {
           activeTab={settingsTab}
           settings={providerSettings}
           searchSettings={searchProviderSettings}
+          accentColor={accentColor}
           loading={settingsLoading}
           error={settingsError}
           onClose={() => setSettingsOpen(false)}
@@ -1172,6 +1237,7 @@ function App() {
             setSearchProviderSettings(settings);
             if (!settings.enabled) setInternetEnabled(false);
           }}
+          onAccentColorChange={setAccentColor}
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
       )}
@@ -1898,23 +1964,27 @@ function SettingsModal({
   activeTab,
   settings,
   searchSettings,
+  accentColor,
   loading,
   error,
   onClose,
   onSelectTab,
   onSettingsChange,
   onSearchSettingsChange,
+  onAccentColorChange,
   onSelectProvider,
 }: {
   activeTab: SettingsTab;
   settings: ProviderSettings;
   searchSettings: SearchProviderSettings;
+  accentColor: string;
   loading: boolean;
   error: string;
   onClose: () => void;
   onSelectTab: (tab: SettingsTab) => void;
   onSettingsChange: (settings: ProviderSettings) => void;
   onSearchSettingsChange: (settings: SearchProviderSettings) => void;
+  onAccentColorChange: (color: string) => void;
   onSelectProvider: (providerId: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
@@ -2191,6 +2261,47 @@ function SettingsModal({
           )}
           {activeTab === 'general' && (
             <section className="settings-section">
+              <div className="settings-intro">
+                <h3>Accent color</h3>
+                <p>
+                  Pick a preset or choose a custom color. The accent is adjusted
+                  for contrast in the current theme.
+                </p>
+              </div>
+              <div className="accent-settings">
+                <div
+                  className="accent-presets"
+                  aria-label="Accent color presets"
+                >
+                  {ACCENT_PRESETS.map((preset) => (
+                    <button
+                      className="accent-preset"
+                      key={preset.name}
+                      type="button"
+                      aria-label={`${preset.name} accent`}
+                      aria-pressed={accentColor === preset.color}
+                      onClick={() => onAccentColorChange(preset.color)}
+                    >
+                      <span
+                        className="accent-swatch"
+                        style={{ backgroundColor: preset.color }}
+                      />
+                      {preset.name}
+                    </button>
+                  ))}
+                </div>
+                <label className="accent-custom">
+                  <span>Custom color</span>
+                  <input
+                    type="color"
+                    value={accentColor}
+                    onChange={(event) =>
+                      onAccentColorChange(event.target.value)
+                    }
+                    aria-label="Choose custom accent color"
+                  />
+                </label>
+              </div>
               <div className="settings-intro">
                 <h3>Local data</h3>
                 <p>
