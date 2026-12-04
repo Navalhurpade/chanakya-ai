@@ -12,10 +12,7 @@ export const chatChannels = {
   event: 'chat:event',
 } as const;
 
-export const chatModeSchema = z.union([
-  z.literal('quick-assist'),
-  z.literal('agent'),
-]);
+export const chatModeSchema = z.union([z.literal('ask'), z.literal('agent')]);
 export const toolPermissionModeSchema = z.enum([
   'ask',
   'allow-conversation',
@@ -341,8 +338,6 @@ export type UserQuestionRequest = Extract<
 >;
 
 export const NODES = {
-  planner: 'planner',
-  quickAssist: 'quick-assist',
+  ask: 'ask',
   executor: 'executor',
-  summarizer: 'summarizer',
 } as const;

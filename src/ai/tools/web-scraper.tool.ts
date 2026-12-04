@@ -49,7 +49,9 @@ async function getAvailableBrowserChannel(): Promise<'chrome' | 'msedge'> {
     }
   }
 
-  throw new Error('Neither Google Chrome nor Microsoft Edge was found on this system.');
+  throw new Error(
+    'Neither Google Chrome nor Microsoft Edge was found on this system.',
+  );
 }
 
 export async function crawlToMarkdown(
@@ -115,9 +117,14 @@ export async function crawlToMarkdown(
       const article = new Readability(doc.window.document).parse();
 
       const cleanHtml = article?.content || doc.window.document.body.innerHTML;
-      const title = (article?.title || (await page.title())).trim().slice(0, 500);
+      const title = (article?.title || (await page.title()))
+        .trim()
+        .slice(0, 500);
       const markdown = turndown.turndown(cleanHtml);
-      const remainingCharacters = Math.max(MAX_MARKDOWN_CHARACTERS - markdownCharacters, 0);
+      const remainingCharacters = Math.max(
+        MAX_MARKDOWN_CHARACTERS - markdownCharacters,
+        0,
+      );
       const boundedMarkdown = markdown.slice(0, remainingCharacters);
       if (boundedMarkdown.length < markdown.length) truncated = true;
       markdownCharacters += boundedMarkdown.length;
@@ -157,7 +164,9 @@ export async function crawlToMarkdown(
     await crawler.run([allowedStartUrl]);
     if (signal?.aborted) throw new Error('Website scraping was cancelled.');
     if (blockedPrivateNetwork && results.length === 0) {
-      throw new Error('The webpage redirected to or requested a local network URL.');
+      throw new Error(
+        'The webpage redirected to or requested a local network URL.',
+      );
     }
     if (results.length === 0) {
       throw new Error('The scraper could not extract any pages from the URL.');

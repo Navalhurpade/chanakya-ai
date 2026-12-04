@@ -1,9 +1,17 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
-import type { ToolExecutionContext, ToolExecutionResult, ToolInvocation, ToolRuntime } from '../shared/tools-contracts';
+import type {
+  ToolExecutionContext,
+  ToolExecutionResult,
+  ToolInvocation,
+  ToolRuntime,
+} from '../shared/tools-contracts';
 import { environmentToolOutputSchema } from '../ai/tools/environment.tool';
-import { terminalToolInputSchema, terminalToolOutputSchema } from '../ai/tools/terminal.tool';
+import {
+  terminalToolInputSchema,
+  terminalToolOutputSchema,
+} from '../ai/tools/terminal.tool';
 import type { TerminalOutputEvent } from '../shared/terminal-contracts';
 
 type TerminalSession = {
@@ -44,7 +52,10 @@ export class DesktopTerminalRuntime implements ToolRuntime {
     this.onOutput = handler;
   }
 
-  async execute(invocation: ToolInvocation, context: ToolExecutionContext): Promise<ToolExecutionResult> {
+  async execute(
+    invocation: ToolInvocation,
+    context: ToolExecutionContext,
+  ): Promise<ToolExecutionResult> {
     if (invocation.name !== 'terminal') {
       throw new Error(`Unexpected terminal tool name: ${invocation.name}`);
     }
@@ -52,12 +63,21 @@ export class DesktopTerminalRuntime implements ToolRuntime {
     const runId = context.runId;
     const conversationId = context.conversationId;
     if (!runId || !conversationId) {
-      throw new Error('Terminal execution requires run and conversation identities.');
+      throw new Error(
+        'Terminal execution requires run and conversation identities.',
+      );
     }
 
-    let session = input.sessionId ? this.sessions.get(input.sessionId) : undefined;
-    if (session && (session.runId !== runId || session.conversationId !== conversationId)) {
-      throw new Error('This terminal session belongs to another run or conversation.');
+    let session = input.sessionId
+      ? this.sessions.get(input.sessionId)
+      : undefined;
+    if (
+      session &&
+      (session.runId !== runId || session.conversationId !== conversationId)
+    ) {
+      throw new Error(
+        'This terminal session belongs to another run or conversation.',
+      );
     }
     if (!session) {
       session = this.startSession(
@@ -110,21 +130,32 @@ export class DesktopTerminalRuntime implements ToolRuntime {
       };
 
       if (process.platform === 'win32') {
-        session.process.stdin.write(`${input.command}\r\n[Console]::Out.WriteLine('${marker}')\r\n`);
+        session.process.stdin.write(
+          `${input.command}\r\n[Console]::Out.WriteLine('${marker}')\r\n`,
+        );
       } else {
-        session.process.stdin.write(`${input.command}\nprintf '__CHANAKYA_EXIT__%s\\n${marker}\\n' "$?"\n`);
+        session.process.stdin.write(
+          `${input.command}\nprintf '__CHANAKYA_EXIT__%s\\n${marker}\\n' "$?"\n`,
+        );
       }
       void timedOut;
     });
   }
 
-  startSession(sessionId: string, workingDirectory: string, runId: string, conversationId: string): TerminalSession {
+  startSession(
+    sessionId: string,
+    workingDirectory: string,
+    runId: string,
+    conversationId: string,
+  ): TerminalSession {
     if (!fs.existsSync(workingDirectory)) {
       throw new Error(`Working directory does not exist: ${workingDirectory}`);
     }
     const stat = fs.statSync(workingDirectory);
     if (!stat.isDirectory()) {
-      throw new Error(`Working directory is not a directory: ${workingDirectory}`);
+      throw new Error(
+        `Working directory is not a directory: ${workingDirectory}`,
+      );
     }
 
     const { shell, args } = this.resolveShell();
@@ -149,10 +180,17 @@ export class DesktopTerminalRuntime implements ToolRuntime {
     child.stdout.on('data', (chunk: Buffer) => {
       const data = chunk.toString();
       if (session.activeCommand) {
-        session.activeCommand.stdout = this.appendOutput(session.activeCommand.stdout, data);
-        const markerIndex = session.activeCommand.stdout.indexOf(session.activeCommand.marker);
+        session.activeCommand.stdout = this.appendOutput(
+          session.activeCommand.stdout,
+          data,
+        );
+        const markerIndex = session.activeCommand.stdout.indexOf(
+          session.activeCommand.marker,
+        );
         if (markerIndex >= 0) {
-          const stdout = this.trimOutput(session.activeCommand.stdout.slice(0, markerIndex));
+          const stdout = this.trimOutput(
+            session.activeCommand.stdout.slice(0, markerIndex),
+          );
           this.finishCommand(session, {
             exitCode: null,
             stdout,
@@ -176,7 +214,10 @@ export class DesktopTerminalRuntime implements ToolRuntime {
     child.stderr.on('data', (chunk: Buffer) => {
       const data = chunk.toString();
       if (session.activeCommand) {
-        session.activeCommand.stderr = this.appendOutput(session.activeCommand.stderr, data);
+        session.activeCommand.stderr = this.appendOutput(
+          session.activeCommand.stderr,
+          data,
+        );
       }
       this.emitOutput({
         type: 'output',
@@ -289,10 +330,14 @@ export class DesktopTerminalRuntime implements ToolRuntime {
   private resolveShell(): { shell: string; args: string[] } {
     if (process.platform === 'win32') {
       const candidates = [
-        process.env.ProgramFiles && `${process.env.ProgramFiles}\\PowerShell\\7\\pwsh.exe`,
-        process.env.SystemRoot && `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+        process.env.ProgramFiles &&
+          `${process.env.ProgramFiles}\\PowerShell\\7\\pwsh.exe`,
+        process.env.SystemRoot &&
+          `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
       ].filter((value): value is string => Boolean(value));
-      const shell = candidates.find((candidate) => fs.existsSync(candidate)) ?? 'powershell.exe';
+      const shell =
+        candidates.find((candidate) => fs.existsSync(candidate)) ??
+        'powershell.exe';
       return {
         shell,
         args: ['-NoLogo', '-NoProfile', '-NoExit', '-Command', '-'],

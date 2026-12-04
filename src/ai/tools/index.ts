@@ -1,11 +1,24 @@
 import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
 import { NODES, type ToolPermissionMode } from '../../shared/chat-contracts';
-import type { ToolApprovalRequester, ToolRuntime, UserQuestionRequester } from '../../shared/tools-contracts';
-import { askUserToolInputSchema, askUserToolOutputSchema } from './ask-user.tool';
-import { environmentToolInputSchema, environmentToolOutputSchema } from './environment.tool';
+import type {
+  ToolApprovalRequester,
+  ToolRuntime,
+  UserQuestionRequester,
+} from '../../shared/tools-contracts';
+import {
+  askUserToolInputSchema,
+  askUserToolOutputSchema,
+} from './ask-user.tool';
+import {
+  environmentToolInputSchema,
+  environmentToolOutputSchema,
+} from './environment.tool';
 import { searchToolInputSchema, searchToolOutputSchema } from './search.tool';
-import { scrapeWebToolInputSchema, scrapeWebToolOutputSchema } from './web-scraper.tool';
+import {
+  scrapeWebToolInputSchema,
+  scrapeWebToolOutputSchema,
+} from './web-scraper.tool';
 import {
   editFileToolInputSchema,
   editFileToolOutputSchema,
@@ -16,7 +29,10 @@ import {
   writeFileToolInputSchema,
   writeFileToolOutputSchema,
 } from './file.tool';
-import { terminalToolInputSchema, terminalToolOutputSchema } from './terminal.tool';
+import {
+  terminalToolInputSchema,
+  terminalToolOutputSchema,
+} from './terminal.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -43,7 +59,7 @@ type ToolDefinition = {
 const toolsRegistry = {
   get_environment: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'get_environment',
@@ -55,7 +71,7 @@ const toolsRegistry = {
   },
   ask_user: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     create: (context: ToolRegistryContext) =>
       tool({
         description:
@@ -76,7 +92,7 @@ const toolsRegistry = {
   },
   terminal: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.executor],
+    nodes: [NODES.executor],
     permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -90,7 +106,7 @@ const toolsRegistry = {
   },
   search_web: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     requiresInternet: true,
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -103,7 +119,7 @@ const toolsRegistry = {
   },
   scrape_web: {
     scopes: ['chat'],
-    nodes: [NODES.quickAssist, NODES.planner, NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     requiresInternet: true,
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -116,7 +132,7 @@ const toolsRegistry = {
   },
   read_file: {
     scopes: ['chat'],
-    nodes: [NODES.executor, NODES.planner],
+    nodes: [NODES.ask, NODES.executor],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'read_file',
@@ -128,7 +144,7 @@ const toolsRegistry = {
   },
   list_files: {
     scopes: ['chat'],
-    nodes: [NODES.executor, NODES.planner],
+    nodes: [NODES.ask, NODES.executor],
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'list_files',
@@ -202,7 +218,9 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
             },
           );
           if (decision === 'denied') {
-            throw new Error(`Permission denied for ${name}. Do not retry this action or work around the denial.`);
+            throw new Error(
+              `Permission denied for ${name}. Do not retry this action or work around the denial.`,
+            );
           }
         }
       }
@@ -224,7 +242,11 @@ function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
   });
 }
 
-export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolRegistryContext): ToolSet {
+export function getToolsForNode(
+  scope: ToolScope,
+  node: ToolNode,
+  context: ToolRegistryContext,
+): ToolSet {
   return Object.fromEntries(
     Object.entries(toolsRegistry)
       .filter(
@@ -234,7 +256,9 @@ export function getToolsForNode(scope: ToolScope, node: ToolNode, context: ToolR
           (context.toolPermissionMode !== 'read-only' ||
             !('permission' in definition) ||
             definition.permission !== 'action') &&
-          (context.internetEnabled || !('requiresInternet' in definition) || !definition.requiresInternet),
+          (context.internetEnabled ||
+            !('requiresInternet' in definition) ||
+            !definition.requiresInternet),
       )
       .map(([name, definition]) => [name, definition.create(context)]),
   );

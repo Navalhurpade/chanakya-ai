@@ -193,7 +193,7 @@ function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
-  const [chatMode, setChatMode] = useState<ChatMode>('quick-assist');
+  const [chatMode, setChatMode] = useState<ChatMode>('ask');
   const [toast, setToast] = useState('');
   const [activeRun, setActiveRun] = useState<ActiveChatRun | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
@@ -326,13 +326,6 @@ function App() {
             event.conversationId,
             event.assistantMessageId,
             event.stepCount,
-          );
-          break;
-        case 'agent-plan':
-          store.setAssistantPlan(
-            event.conversationId,
-            event.assistantMessageId,
-            event.plan,
           );
           break;
         case 'tool-activity':
@@ -911,23 +904,23 @@ function App() {
                   aria-expanded={modeMenuOpen}
                 >
                   <Sparkles size={13} />
-                  <span>{chatMode === 'agent' ? 'Agent' : 'Quick Assist'}</span>
+                  <span>{chatMode === 'agent' ? 'Agent' : 'Ask'}</span>
                   <ChevronDown size={14} />
                 </button>
                 {modeMenuOpen && (
                   <div className="mode-dropdown" role="menu">
                     <button
                       type="button"
-                      className={`mode-option${chatMode === NODES.quickAssist ? ' active' : ''}`}
+                      className={`mode-option${chatMode === NODES.ask ? ' active' : ''}`}
                       role="menuitemradio"
-                      aria-checked={chatMode === NODES.quickAssist}
+                      aria-checked={chatMode === NODES.ask}
                       onClick={() => {
-                        setChatMode(NODES.quickAssist);
+                        setChatMode(NODES.ask);
                         setModeMenuOpen(false);
                       }}
                     >
-                      <span>Quick Assist</span>
-                      <small>Available</small>
+                      <span>Ask</span>
+                      <small>Read-Only</small>
                     </button>
                     <button
                       type="button"
@@ -1612,20 +1605,6 @@ function Message({
             </span>
           )}
         </div>
-        {message.plan && (
-          <details className="agent-plan">
-            <summary>
-              <strong>Plan</strong>
-              <span>
-                {message.status === 'streaming' ? 'In progress' : 'View steps'}
-              </span>
-            </summary>
-            <MarkdownContent
-              content={message.plan}
-              className="agent-plan-content"
-            />
-          </details>
-        )}
         {message.reasoningSegments?.map((segment) => {
           const elapsedSeconds = Math.max(
             0,
@@ -1757,9 +1736,20 @@ function MarkdownContent({
   content: string;
   className: string;
 }) {
+  // Normalize newlines to prevent unwanted blank lines between text lines
+  // The model sometimes outputs double newlines (\n\n) which markdown interprets as paragraph breaks
+  // Strategy: collapse 2 newlines to single (same paragraph), preserve 3+ as paragraph breaks
+  // match.length is character count: 2=\n\n, 3=\n\n\n, 4=\n\n\n\n, etc.
+  const normalizedContent = content.replace(
+    /(\n{3,}|\n{2})/g,
+    (match) => (match.length >= 3 ? '\n\n' : '\n'), // 3+ newlines → paragraph break, 2 newlines → single newline
+  );
+
   return (
     <div className={`markdown-content ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        {normalizedContent}
+      </ReactMarkdown>
     </div>
   );
 }

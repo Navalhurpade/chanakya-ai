@@ -22,7 +22,6 @@ export type ChatMessage = {
   agentCompletedAt?: number;
   agentStepCount?: number;
   agentStage?: AgentStage;
-  plan?: string;
   modelInfo?: ModelInfo;
   toolActivities?: ToolActivity[];
   reasoningSegments?: ReasoningSegment[];
@@ -33,6 +32,7 @@ export type Conversation = {
   model: string | null;
   providerId?: string;
   toolPermissionMode?: ToolPermissionMode;
+  mode?: ChatMode;
   messages: ChatMessage[];
 };
 
@@ -46,11 +46,15 @@ type ChatStore = {
   activeId: string | null;
   startNewConversation: () => void;
   selectConversation: (id: string) => void;
-  setConversationProvider: (conversationId: string, provider: SelectedProvider) => void;
+  setConversationProvider: (
+    conversationId: string,
+    provider: SelectedProvider,
+  ) => void;
   setConversationToolPermissionMode: (
     conversationId: string,
     mode: ToolPermissionMode,
   ) => void;
+  setConversationMode: (conversationId: string, mode: ChatMode) => void;
   submitMessage: (
     content: string,
     provider: SelectedProvider | null,
@@ -58,30 +62,58 @@ type ChatStore = {
     toolPermissionMode?: ToolPermissionMode,
     mode?: ChatMode,
   ) => { conversationId: string; assistantMessageId: string } | null;
-  appendAssistantDelta: (conversationId: string, messageId: string, delta: string) => void;
-  setAssistantAgentStage: (conversationId: string, messageId: string, stage: AgentStage) => void;
-  setAssistantAgentStepCount: (conversationId: string, messageId: string, stepCount: number) => void;
-  setAssistantPlan: (conversationId: string, messageId: string, plan: string) => void;
-  setAssistantModelInfo: (conversationId: string, messageId: string, modelInfo: ModelInfo) => void;
-  upsertAssistantToolActivity: (conversationId: string, messageId: string, activity: ToolActivity) => void;
+  appendAssistantDelta: (
+    conversationId: string,
+    messageId: string,
+    delta: string,
+  ) => void;
+  setAssistantAgentStage: (
+    conversationId: string,
+    messageId: string,
+    stage: AgentStage,
+  ) => void;
+  setAssistantAgentStepCount: (
+    conversationId: string,
+    messageId: string,
+    stepCount: number,
+  ) => void;
+  setAssistantModelInfo: (
+    conversationId: string,
+    messageId: string,
+    modelInfo: ModelInfo,
+  ) => void;
+  upsertAssistantToolActivity: (
+    conversationId: string,
+    messageId: string,
+    activity: ToolActivity,
+  ) => void;
   upsertAssistantReasoningSegment: (
     conversationId: string,
     messageId: string,
     activity: ReasoningSegment,
   ) => void;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
-  failAssistantMessage: (conversationId: string, messageId: string, error: string) => void;
+  failAssistantMessage: (
+    conversationId: string,
+    messageId: string,
+    error: string,
+  ) => void;
   cancelAssistantMessage: (conversationId: string, messageId: string) => void;
   deleteConversation: (conversationId: string) => void;
 };
 
 function readLegacyConversations(): Conversation[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem('chanakya-conversations-v1') ?? '[]');
+    const saved: unknown = JSON.parse(
+      localStorage.getItem('chanakya-conversations-v1') ?? '[]',
+    );
     if (!Array.isArray(saved)) return [];
     return saved.filter(
       (item): item is Conversation =>
-        typeof item === 'object' && item !== null && typeof item.id === 'string' && Array.isArray(item.messages),
+        typeof item === 'object' &&
+        item !== null &&
+        typeof item.id === 'string' &&
+        Array.isArray(item.messages),
     );
   } catch {
     return [];
@@ -115,12 +147,20 @@ export const useChatStore = create<ChatStore>()(
               : conversation,
           ),
         })),
+      setConversationMode: (conversationId, mode) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, mode }
+              : conversation,
+          ),
+        })),
       submitMessage: (
         content,
         provider,
         attachments = [],
         toolPermissionMode = 'ask',
-        mode = 'quick-assist',
+        mode = 'ask',
       ) => {
         let result: {
           conversationId: string;
@@ -132,7 +172,9 @@ export const useChatStore = create<ChatStore>()(
 
           const id = state.activeId ?? crypto.randomUUID();
           const assistantMessageId = crypto.randomUUID();
-          const current = state.conversations.find((conversation) => conversation.id === id) ?? {
+          const current = state.conversations.find(
+            (conversation) => conversation.id === id,
+          ) ?? {
             id,
             model: provider?.model ?? null,
             ...(provider ? { providerId: provider.id } : {}),
@@ -140,8 +182,11 @@ export const useChatStore = create<ChatStore>()(
           };
           const nextConversation: Conversation = {
             ...current,
-            ...(provider ? { providerId: provider.id, model: provider.model } : {}),
+            ...(provider
+              ? { providerId: provider.id, model: provider.model }
+              : {}),
             toolPermissionMode,
+            mode,
             messages: [
               ...current.messages,
               {
@@ -161,7 +206,8 @@ export const useChatStore = create<ChatStore>()(
                   : {}),
                 ...(!provider
                   ? {
-                      error: 'No model is selected. Choose a provider from the model menu.',
+                      error:
+                        'No model is selected. Choose a provider from the model menu.',
                     }
                   : {}),
               },
@@ -171,7 +217,12 @@ export const useChatStore = create<ChatStore>()(
           result = { conversationId: id, assistantMessageId };
           return {
             activeId: id,
-            conversations: [nextConversation, ...state.conversations.filter((conversation) => conversation.id !== id)],
+            conversations: [
+              nextConversation,
+              ...state.conversations.filter(
+                (conversation) => conversation.id !== id,
+              ),
+            ],
           };
         });
         return result;
@@ -198,7 +249,9 @@ export const useChatStore = create<ChatStore>()(
               ? {
                   ...conversation,
                   messages: conversation.messages.map((message) =>
-                    message.id === messageId ? { ...message, agentStage: stage } : message,
+                    message.id === messageId
+                      ? { ...message, agentStage: stage }
+                      : message,
                   ),
                 }
               : conversation,
@@ -211,20 +264,9 @@ export const useChatStore = create<ChatStore>()(
               ? {
                   ...conversation,
                   messages: conversation.messages.map((message) =>
-                    message.id === messageId ? { ...message, agentStepCount: stepCount } : message,
-                  ),
-                }
-              : conversation,
-          ),
-        })),
-      setAssistantPlan: (conversationId, messageId, plan) =>
-        set((state) => ({
-          conversations: state.conversations.map((conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  messages: conversation.messages.map((message) =>
-                    message.id === messageId ? { ...message, plan } : message,
+                    message.id === messageId
+                      ? { ...message, agentStepCount: stepCount }
+                      : message,
                   ),
                 }
               : conversation,
@@ -237,7 +279,9 @@ export const useChatStore = create<ChatStore>()(
               ? {
                   ...conversation,
                   messages: conversation.messages.map((message) =>
-                    message.id === messageId ? { ...message, modelInfo } : message,
+                    message.id === messageId
+                      ? { ...message, modelInfo }
+                      : message,
                   ),
                 }
               : conversation,
@@ -252,13 +296,17 @@ export const useChatStore = create<ChatStore>()(
                   messages: conversation.messages.map((message) => {
                     if (message.id !== messageId) return message;
                     const activities = message.toolActivities ?? [];
-                    const existingIndex = activities.findIndex((item) => item.toolCallId === activity.toolCallId);
+                    const existingIndex = activities.findIndex(
+                      (item) => item.toolCallId === activity.toolCallId,
+                    );
                     return {
                       ...message,
                       toolActivities:
                         existingIndex < 0
                           ? [...activities, activity]
-                          : activities.map((item, index) => (index === existingIndex ? activity : item)),
+                          : activities.map((item, index) =>
+                              index === existingIndex ? activity : item,
+                            ),
                     };
                   }),
                 }
@@ -274,13 +322,17 @@ export const useChatStore = create<ChatStore>()(
                   messages: conversation.messages.map((message) => {
                     if (message.id !== messageId) return message;
                     const segments = message.reasoningSegments ?? [];
-                    const existingIndex = segments.findIndex((item) => item.id === activity.id);
+                    const existingIndex = segments.findIndex(
+                      (item) => item.id === activity.id,
+                    );
                     return {
                       ...message,
                       reasoningSegments:
                         existingIndex < 0
                           ? [...segments, activity]
-                          : segments.map((item, index) => (index === existingIndex ? activity : item)),
+                          : segments.map((item, index) =>
+                              index === existingIndex ? activity : item,
+                            ),
                     };
                   }),
                 }
@@ -354,7 +406,9 @@ export const useChatStore = create<ChatStore>()(
         })),
       deleteConversation: (conversationId) =>
         set((state) => ({
-          conversations: state.conversations.filter((c) => c.id !== conversationId),
+          conversations: state.conversations.filter(
+            (c) => c.id !== conversationId,
+          ),
         })),
     }),
     {

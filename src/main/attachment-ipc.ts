@@ -47,7 +47,8 @@ export function registerAttachmentIpc(
   ipcMain.handle(attachmentChannels.pickFiles, async (event) => {
     assertTrustedSender(event, isTrustedSender);
     const parent = BrowserWindow.fromWebContents(event.sender);
-    if (!parent) throw new Error('The attachment picker requires an app window.');
+    if (!parent)
+      throw new Error('The attachment picker requires an app window.');
 
     const selection = await dialog.showOpenDialog(parent, {
       title: 'Attach documents',
@@ -73,7 +74,9 @@ export function registerAttachmentIpc(
         throw new Error(`"${path.basename(filePath)}" is not a regular file.`);
       }
       if (stat.size > MAX_ATTACHMENT_FILE_BYTES) {
-        throw new Error(`"${path.basename(filePath)}" exceeds the 20 MB limit.`);
+        throw new Error(
+          `"${path.basename(filePath)}" exceeds the 20 MB limit.`,
+        );
       }
 
       const controller = new AbortController();

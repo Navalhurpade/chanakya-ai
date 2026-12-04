@@ -210,8 +210,6 @@ export function createAgentService(
           publish({ type: 'text-delta', ...eventBase, delta }),
         onAgentStage: (stage) =>
           publish({ type: 'agent-stage', ...eventBase, stage }),
-        onAgentPlan: (plan) =>
-          publish({ type: 'agent-plan', ...eventBase, plan }),
         onModelInfo: (modelInfo) =>
           publish({ type: 'model-info', ...eventBase, modelInfo }),
         onToolActivity: (activity) =>

@@ -1,4 +1,9 @@
-import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
+import {
+  registerTelemetry,
+  stepCountIs,
+  streamText,
+  type ModelMessage,
+} from 'ai';
 import {
   NODES,
   type AgentStage,
@@ -18,8 +23,8 @@ import type {
   ToolRuntime,
   UserQuestionRequester,
 } from '../shared/tools-contracts';
-import { runAgent } from './modes/agent/agent.node';
-import { runQuickAssist } from './modes/quick-asist/react.node';
+import { runAgentUnified } from './modes/agent/graph.node';
+import { runAsk } from './modes/ask/ask.node';
 import { getToolsForNode, type ToolNode } from './tools';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
@@ -39,25 +44,36 @@ export type GenerateResponseOptions = {
   conversationId: string;
   onTextDelta: (delta: string) => void;
   onAgentStage: (stage: AgentStage) => void;
-  onAgentPlan: (plan: string) => void;
   onModelInfo: (modelInfo: ModelInfo) => void;
   onToolActivity: (activity: ToolActivity) => void;
   onReasoningActivity: (activity: ReasoningSegment) => void;
   onAgentStepCompleted: () => void;
   toolRuntime: ToolRuntime;
-  requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
+  requestToolApproval: (
+    request: ToolApprovalRequest,
+    context: ToolExecutionContext,
+  ) => Promise<ToolApprovalDecision>;
   requestUserQuestions: UserQuestionRequester;
 };
 
-function ensureGooglePromptEndsWithUser(messages: ModelMessage[], node: ToolNode): ModelMessage[] {
+function ensureGooglePromptEndsWithUser(
+  messages: ModelMessage[],
+  _node: ToolNode,
+): ModelMessage[] {
   if (messages.at(-1)?.role !== 'assistant') return messages;
 
-  const continuation =
-    node === NODES.summarizer
-      ? 'Provide the final answer based on the completed work.'
-      : 'Continue with the requested task using the plan above.';
+  const continuation = 'Continue with the requested task.';
 
   return [...messages, { role: 'user', content: continuation }];
+}
+
+export async function runAgentUnifiedInternal(
+  messages: ChatPromptMessage[],
+  provider: StoredProvider,
+  options: GenerateResponseOptions,
+): Promise<string> {
+  // This function is used for the unified agent loop
+  return runAgentUnified(messages, provider, options);
 }
 
 export async function generateModelResponse(
@@ -77,9 +93,10 @@ export async function generateModelResponse(
     internetEnabled: options.internetEnabled,
     toolPermissionMode: options.toolPermissionMode,
   });
-  const promptMessages = provider.kind === 'google' ? ensureGooglePromptEndsWithUser(messages, node) : messages;
-  const forceInitialUserQuestion =
-    (node === NODES.quickAssist || node === NODES.planner) && explicitlyRequestsUserQuestions(messages);
+  const promptMessages =
+    provider.kind === 'google'
+      ? ensureGooglePromptEndsWithUser(messages, node)
+      : messages;
 
   const result = streamText({
     model: getLanguageModel(provider),
@@ -87,23 +104,18 @@ export async function generateModelResponse(
     messages: promptMessages,
     abortSignal: options.signal,
     tools,
-    stopWhen: stepCountIs(5),
-    ...(forceInitialUserQuestion
-      ? {
-          prepareStep: ({ stepNumber }: { stepNumber: number }) =>
-            stepNumber === 0
-              ? {
-                  activeTools: ['ask_user'],
-                  toolChoice: { type: 'tool' as const, toolName: 'ask_user' },
-                }
-              : { toolChoice: 'auto' },
-        }
-      : {}),
+    stopWhen: stepCountIs(25),
   });
 
   let response = '';
   let activeReasoning:
-    | { id: string; providerId: string; startedAt: number; text: string; truncated: boolean }
+    | {
+        id: string;
+        providerId: string;
+        startedAt: number;
+        text: string;
+        truncated: boolean;
+      }
     | undefined;
   let reasoningSegmentNumber = 0;
   const reasoningTextLimit = 50_000;
@@ -136,7 +148,12 @@ export async function generateModelResponse(
     });
   };
   const appendReasoning = (providerId: string, text: string) => {
-    if (!activeReasoning || activeReasoning.providerId !== providerId || activeReasoning.truncated) return;
+    if (
+      !activeReasoning ||
+      activeReasoning.providerId !== providerId ||
+      activeReasoning.truncated
+    )
+      return;
 
     const truncationNotice = '\n[Reasoning text truncated.]';
     const updatedText = activeReasoning.text + text;
@@ -145,13 +162,19 @@ export async function generateModelResponse(
       return;
     }
 
-    activeReasoning.text = updatedText.slice(0, reasoningTextLimit - truncationNotice.length) + truncationNotice;
+    activeReasoning.text =
+      updatedText.slice(0, reasoningTextLimit - truncationNotice.length) +
+      truncationNotice;
     activeReasoning.truncated = true;
   };
 
   try {
     for await (const part of result.fullStream) {
-      if (part.type !== 'reasoning-start' && part.type !== 'reasoning-delta' && part.type !== 'reasoning-end') {
+      if (
+        part.type !== 'reasoning-start' &&
+        part.type !== 'reasoning-delta' &&
+        part.type !== 'reasoning-end'
+      ) {
         console.log('finishReasoning type-> ', part.type);
 
         finishReasoning();
@@ -225,24 +248,13 @@ export async function generateModelResponse(
     ([name]) => name.toLowerCase() === 'x-routed-via',
   )?.[1];
   options.onModelInfo({
-    model: (bodyModel || responseMetadata.modelId || provider.model).slice(0, 160),
+    model: (bodyModel || responseMetadata.modelId || provider.model).slice(
+      0,
+      160,
+    ),
     ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
   });
   return response;
-}
-
-function explicitlyRequestsUserQuestions(messages: ModelMessage[]): boolean {
-  const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user');
-  if (!lastUserMessage || typeof lastUserMessage.content !== 'string') return false;
-
-  const prompt = lastUserMessage.content.toLowerCase();
-  if (/\b(?:don't|do not|never)\s+ask\s+(?:me|us|the user)\b/.test(prompt)) {
-    return false;
-  }
-  return (
-    /\bask\s+(?:me|us|the user)\b/.test(prompt) &&
-    /\b(?:first|before|everything|anything|need|preferences|clarification|questions?)\b/.test(prompt)
-  );
 }
 
 const TOOL_ACTIVITY_TEXT_LIMIT = 48_000;
@@ -254,7 +266,8 @@ function formatToolValue(value: unknown): string {
 }
 
 function formatToolError(error: unknown): string {
-  const message = error instanceof Error ? error.message : formatToolValue(error);
+  const message =
+    error instanceof Error ? error.message : formatToolValue(error);
   return message.slice(0, 2_000);
 }
 
@@ -264,9 +277,9 @@ export async function generateResponse(
   options: GenerateResponseOptions,
 ) {
   switch (options.mode) {
-    case NODES.quickAssist:
-      return runQuickAssist(messages, provider, options);
+    case NODES.ask:
+      return runAsk(messages, provider, options);
     case 'agent':
-      return runAgent(messages, provider, options);
+      return runAgentUnifiedInternal(messages, provider, options);
   }
 }
