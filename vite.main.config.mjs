@@ -6,6 +6,7 @@ export default defineConfig({
     rollupOptions: {
       // Keep native & dynamic Node packages external so Forge packages them from node_modules
       external: [
+        'better-sqlite3',
         'crawlee',
         'playwright-core',
         'jsdom',

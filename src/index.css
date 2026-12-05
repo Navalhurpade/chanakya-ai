@@ -1977,6 +1977,100 @@ kbd {
   resize: vertical;
   font-family: Consolas, monospace;
 }
+.memory-intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.memory-search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 105px auto;
+  align-items: end;
+  gap: 8px;
+  margin: 14px 0 10px;
+}
+.memory-project-filter {
+  grid-column: 1 / -1;
+}
+.memory-list {
+  display: flex;
+  max-height: 38vh;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.memory-card,
+.memory-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.018);
+}
+.memory-editor {
+  margin-top: 12px;
+  border-color: var(--line-strong);
+}
+.memory-card-heading,
+.memory-card-meta,
+.memory-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.memory-card-heading {
+  color: #a9d8b5;
+  font-size: 9px;
+  font-weight: 600;
+}
+.memory-card-heading small,
+.memory-card-meta {
+  color: #839087;
+  font-size: 8px;
+  font-weight: 400;
+}
+.memory-card-heading small {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.memory-card-content {
+  margin: 0;
+  color: #d3ddd6;
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.memory-card-meta {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.memory-editor-actions {
+  justify-content: flex-start;
+}
+.memory-notice {
+  margin-top: 9px;
+  color: #9ed5aa;
+  font-size: 9px;
+}
+.memory-clear {
+  margin-top: 10px;
+}
+[data-theme='light'] .memory-card-content {
+  color: var(--text);
+}
+[data-theme='light'] .memory-card-heading {
+  color: var(--accent);
+}
+[data-theme='light'] .memory-card-heading small,
+[data-theme='light'] .memory-card-meta {
+  color: var(--muted);
+}
 .private-network-option {
   display: flex;
   align-items: flex-start;

@@ -55,6 +55,11 @@ import type {
   SaveSearchProviderInput,
   SearchProviderSettings,
 } from './shared/search-provider-contracts';
+import type {
+  MemoryListInput,
+  MemoryRecord,
+  MemoryType,
+} from './shared/memory-contracts';
 import {
   areUserQuestionAnswersValid,
   NODES,
@@ -74,7 +79,14 @@ import type { ChatMessage } from './stores/chat-store';
 import { useChatStore } from './stores/chat-store';
 import './index.css';
 
-type SettingsTab = 'providers' | 'search' | 'models' | 'general';
+type SettingsTab = 'providers' | 'search' | 'models' | 'memory' | 'general';
+type MemoryDraft = {
+  id?: string;
+  type: MemoryType;
+  content: string;
+  projectId: string;
+  confidence?: number;
+};
 type AccentPreset = { name: string; color: string };
 const ACCENT_PRESETS: AccentPreset[] = [
   { name: 'Emerald', color: '#0f9f68' },
@@ -2071,17 +2083,17 @@ function SettingsModal({
           </button>
         </div>
         <div className="settings-tabs">
-          {(['providers', 'search', 'models', 'general'] as const).map(
-            (tab) => (
-              <button
-                className={`settings-tab${activeTab === tab ? ' active' : ''}`}
-                key={tab}
-                onClick={() => onSelectTab(tab)}
-              >
-                {tab[0].toUpperCase() + tab.slice(1)}
-              </button>
-            ),
-          )}
+          {(
+            ['providers', 'search', 'models', 'memory', 'general'] as const
+          ).map((tab) => (
+            <button
+              className={`settings-tab${activeTab === tab ? ' active' : ''}`}
+              key={tab}
+              onClick={() => onSelectTab(tab)}
+            >
+              {tab[0].toUpperCase() + tab.slice(1)}
+            </button>
+          ))}
         </div>
         <div className="settings-content">
           {activeTab === 'providers' && (
@@ -2317,6 +2329,7 @@ function SettingsModal({
               </div>
             </section>
           )}
+          {activeTab === 'memory' && <MemorySettingsPanel />}
         </div>
         <div className="modal-footer">
           <span>API keys are encrypted by your operating system</span>
@@ -2327,6 +2340,351 @@ function SettingsModal({
       </section>
     </div>
   );
+}
+
+function MemorySettingsPanel() {
+  const [memories, setMemories] = useState<MemoryRecord[]>([]);
+  const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<MemoryListInput['scope']>('all');
+  const [projectId, setProjectId] = useState('');
+  const [draft, setDraft] = useState<MemoryDraft | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    window.chanakya.memory
+      .list({ scope: 'all', limit: 200 })
+      .then((result) => {
+        if (active) setMemories(result);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(getErrorMessage(loadError));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function loadMemories(
+    queryValue = query,
+    scopeValue = scope,
+    projectValue = projectId,
+  ) {
+    setLoading(true);
+    setError('');
+    setNotice('');
+    if (scopeValue === 'project' && !projectValue.trim()) {
+      setLoading(false);
+      setError('Enter a project ID to search project-scoped memories.');
+      return;
+    }
+    const input: MemoryListInput = {
+      query: queryValue.trim() || undefined,
+      scope: scopeValue,
+      ...(scopeValue === 'project' ? { projectId: projectValue.trim() } : {}),
+      limit: 200,
+    };
+    try {
+      setMemories(await window.chanakya.memory.list(input));
+    } catch (loadError) {
+      setError(getErrorMessage(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveMemory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    let duplicate = false;
+    const fields = {
+      type: draft.type,
+      content: draft.content,
+      projectId: draft.projectId.trim() || null,
+      ...(draft.confidence === undefined
+        ? {}
+        : { confidence: draft.confidence }),
+    };
+    try {
+      if (draft.id) {
+        await window.chanakya.memory.update({ id: draft.id, ...fields });
+      } else {
+        const result = await window.chanakya.memory.save({
+          ...fields,
+          confidence: draft.confidence ?? 0.8,
+        });
+        duplicate = result.duplicate;
+      }
+      setDraft(null);
+      await loadMemories();
+      if (duplicate) {
+        setNotice(
+          'An equivalent memory already exists; no duplicate was added.',
+        );
+      }
+    } catch (saveError) {
+      setError(getErrorMessage(saveError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteMemory(memory: MemoryRecord) {
+    if (!window.confirm('Delete this saved memory?')) return;
+    setError('');
+    setNotice('');
+    try {
+      await window.chanakya.memory.delete(memory.id);
+      await loadMemories();
+    } catch (deleteError) {
+      setError(getErrorMessage(deleteError));
+    }
+  }
+
+  async function clearMemories() {
+    if (
+      !window.confirm(
+        'Clear all saved memories from this device? This cannot be undone.',
+      )
+    ) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      const deletedCount = await window.chanakya.memory.clearAll();
+      setMemories([]);
+      setDraft(null);
+      setNotice(`${deletedCount} memories cleared.`);
+    } catch (clearError) {
+      setError(getErrorMessage(clearError));
+    }
+  }
+
+  return (
+    <section className="settings-section">
+      <div className="settings-intro memory-intro">
+        <div>
+          <h3>Local memory</h3>
+          <p>
+            Memories stay on this device. Relevant items may be added to model
+            context; secrets and credentials are rejected.
+          </p>
+        </div>
+        <button
+          className="provider-connect"
+          type="button"
+          onClick={() => setDraft({ type: 'fact', content: '', projectId: '' })}
+        >
+          <Plus size={13} /> Add memory
+        </button>
+      </div>
+
+      <form
+        className="memory-search-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void loadMemories();
+        }}
+      >
+        <label className="settings-field memory-query">
+          <span>Search memories</span>
+          <input
+            value={query}
+            maxLength={1_000}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search by keyword"
+          />
+        </label>
+        <label className="settings-field">
+          <span>Scope</span>
+          <select
+            value={scope}
+            onChange={(event) =>
+              setScope(event.target.value as MemoryListInput['scope'])
+            }
+          >
+            <option value="all">All memories</option>
+            <option value="global">Global</option>
+            <option value="project">Project</option>
+          </select>
+        </label>
+        {scope === 'project' && (
+          <label className="settings-field memory-project-filter">
+            <span>Project ID</span>
+            <input
+              value={projectId}
+              maxLength={2_048}
+              onChange={(event) => setProjectId(event.target.value)}
+              placeholder="Project path or ID"
+            />
+          </label>
+        )}
+        <button className="provider-action" type="submit" disabled={loading}>
+          <Search size={12} /> Search
+        </button>
+      </form>
+
+      {(error || notice) && (
+        <div className={error ? 'settings-error' : 'memory-notice'}>
+          {error || notice}
+        </div>
+      )}
+
+      {draft && (
+        <form
+          className="memory-editor"
+          onSubmit={(event) => void saveMemory(event)}
+        >
+          <div className="settings-intro">
+            <h3>{draft.id ? 'Edit memory' : 'Add memory'}</h3>
+          </div>
+          <label className="settings-field">
+            <span>Type</span>
+            <select
+              value={draft.type}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  type: event.target.value as MemoryType,
+                })
+              }
+            >
+              <option value="fact">Fact</option>
+              <option value="preference">Preference</option>
+              <option value="decision-experience">Decision / Experience</option>
+            </select>
+          </label>
+          <label className="settings-field">
+            <span>Memory</span>
+            <textarea
+              value={draft.content}
+              maxLength={4_000}
+              rows={3}
+              required
+              onChange={(event) =>
+                setDraft({ ...draft, content: event.target.value })
+              }
+            />
+          </label>
+          <label className="settings-field">
+            <span>Project ID (leave blank for global)</span>
+            <input
+              value={draft.projectId}
+              maxLength={2_048}
+              onChange={(event) =>
+                setDraft({ ...draft, projectId: event.target.value })
+              }
+              placeholder="Optional project path or ID"
+            />
+          </label>
+          <div className="memory-editor-actions">
+            <button className="provider-action" type="submit" disabled={saving}>
+              {saving ? 'Saving…' : 'Save memory'}
+            </button>
+            <button
+              className="provider-action"
+              type="button"
+              onClick={() => setDraft(null)}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="settings-loading">Loading memories…</div>
+      ) : memories.length ? (
+        <>
+          <div className="memory-list">
+            {memories.map((memory) => (
+              <article className="memory-card" key={memory.id}>
+                <div className="memory-card-heading">
+                  <span>{getMemoryTypeLabel(memory.type)}</span>
+                  <small>
+                    {memory.projectId
+                      ? `Project · ${memory.projectId}`
+                      : 'Global'}
+                  </small>
+                </div>
+                <p className="memory-card-content">{memory.content}</p>
+                <div className="memory-card-meta">
+                  <span>
+                    Confidence {(memory.confidence * 100).toFixed(0)}%
+                  </span>
+                  <span>
+                    Updated {new Date(memory.updatedAt).toLocaleDateString()}
+                  </span>
+                  {memory.sourceConversationId && (
+                    <span>
+                      Source conversation {memory.sourceConversationId}
+                    </span>
+                  )}
+                </div>
+                <div className="memory-editor-actions">
+                  <button
+                    className="provider-action"
+                    type="button"
+                    onClick={() =>
+                      setDraft({
+                        id: memory.id,
+                        type: memory.type,
+                        content: memory.content,
+                        projectId: memory.projectId ?? '',
+                        confidence: memory.confidence,
+                      })
+                    }
+                  >
+                    Edit
+                  </button>
+                  <button
+                    className="provider-action danger"
+                    type="button"
+                    onClick={() => void deleteMemory(memory)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          <button
+            className="provider-action danger memory-clear"
+            type="button"
+            onClick={() => void clearMemories()}
+          >
+            Clear all memories…
+          </button>
+        </>
+      ) : (
+        <div className="provider-empty">
+          {query ? 'No matching memories.' : 'No saved memories yet.'}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function getMemoryTypeLabel(type: MemoryType) {
+  switch (type) {
+    case 'fact':
+      return 'Fact';
+    case 'preference':
+      return 'Preference';
+    case 'decision-experience':
+      return 'Decision / Experience';
+  }
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {

@@ -1,11 +1,13 @@
 import './main/load-env';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
 import { createAgentService } from './ai/agent-service';
 import { registerAttachmentIpc } from './main/attachment-ipc';
 import { registerChatIpc } from './main/chat-ipc';
+import { registerMemoryIpc } from './main/memory-ipc';
+import { MemoryStore } from './main/memory-store';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
 import {
   loadSearchProviderForTool,
@@ -81,16 +83,36 @@ app.whenReady().then(() => {
       ).href
     );
   };
+  let memoryStore;
+  try {
+    memoryStore = new MemoryStore(
+      path.join(app.getPath('userData'), 'memories.sqlite'),
+    );
+  } catch (error) {
+    dialog.showErrorBox(
+      'Memory database could not be opened',
+      error instanceof Error ? error.message : String(error),
+    );
+    app.quit();
+    return;
+  }
+
   const terminalRuntime = new DesktopTerminalRuntime();
   const agent = createAgentService(
     loadProviderForChat,
-    createDesktopToolRuntime(terminalRuntime, loadSearchProviderForTool),
+    createDesktopToolRuntime(
+      terminalRuntime,
+      loadSearchProviderForTool,
+      memoryStore,
+    ),
   );
   registerProviderIpc(isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
+  registerMemoryIpc(memoryStore, isTrustedRendererSender);
   registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
+  app.on('before-quit', () => memoryStore.close());
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

@@ -97,8 +97,12 @@ export async function generateModelResponse(
     provider.kind === 'google'
       ? ensureGooglePromptEndsWithUser(messages, node)
       : messages;
+  const latestUserMessage =
+    [...messages].reverse().find((message) => message.role === 'user')
+      ?.content ?? '';
   const conversationContext = options.toolRuntime.getConversationContext?.(
     options.conversationId,
+    typeof latestUserMessage === 'string' ? latestUserMessage : '',
   );
 
   const result = streamText({

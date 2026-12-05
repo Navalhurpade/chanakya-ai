@@ -65,6 +65,16 @@ Available tools include:
 - Model and routed-provider metadata
 - Markdown and GitHub-flavored Markdown rendering
 
+### Local memory
+
+- Saves facts, preferences, and decisions/experiences in a local SQLite database under Electron's user-data directory.
+- Uses SQLite FTS5 keyword search; relevant global and current-project memories are retrieved before each model request, capped at five results.
+- Supports global memories and optional project-scoped memories. The current project is detected from a Git working tree; conversations without a detected project use global memories only.
+- Records source conversation, confidence, creation time, and last-updated time.
+- Agent mode can search, save, update, and delete memories. Memory writes follow the selected action-permission policy; Ask mode can search only.
+- Agent instructions support explicit “remember this” requests and lightweight extraction of durable information from meaningful completed work. Exact duplicates are ignored, credentials are rejected, and saves never overwrite existing records.
+- Manage, search, edit, delete, or clear memories in **Settings → Memory**. Clearing all memories requires confirmation.
+
 ### Security and execution boundaries
 
 - The renderer is isolated from Node.js and uses a context bridge.
@@ -72,6 +82,7 @@ Available tools include:
 - Navigation to external sites is blocked.
 - Custom provider and search endpoints are validated and may be restricted from private network addresses.
 - Public-web scraping blocks private and local network destinations.
+- Memory database operations remain in the main process; the renderer receives only validated list/search and CRUD IPC operations.
 - Generated web and tool output is bounded.
 - Terminal commands have a 120-second default timeout and one megabyte output limit.
 - Existing source files are limited to 10 MB for `edit_file`; `write_file` is limited to 32 KB and supported configuration/new-file use cases.
@@ -108,6 +119,8 @@ src/
 ├── main/
 │   ├── main.js                   # Electron application entry point
 │   ├── chat-ipc.ts               # Chat IPC and run ownership
+│   ├── memory-ipc.ts             # Validated memory management IPC
+│   ├── memory-store.ts           # SQLite schema, FTS5, and memory operations
 │   ├── provider-ipc.ts           # Provider settings and encrypted storage
 │   ├── terminal-runtime.ts       # Persistent shell process handling
 │   ├── file-runtime.ts           # Bounded file operations
@@ -118,6 +131,7 @@ src/
 │   └── chat-store.ts             # Persistent renderer chat state
 ├── shared/
 │   ├── chat-contracts.ts          # Chat schemas and event contracts
+│   ├── memory-contracts.ts        # Memory schemas and IPC contracts
 │   ├── provider-contracts.ts      # Provider schemas
 │   └── tools-contracts.ts         # Tool runtime interfaces
 ├── preload.ts                    # contextBridge desktop API
@@ -133,6 +147,7 @@ src/
 - PowerShell or a POSIX shell for terminal tools
 
 For web search, configure a compatible HTTP search endpoint in the application settings.
+SQLite databases are stored locally at `app.getPath('userData')/memories.sqlite`. The app uses `better-sqlite3`'s platform-specific stable N-API prebuilds, includes them in the package, and unpacks the native module from ASAR. Forge skips node-gyp rebuilds because the prebuild is compatible with Electron's N-API runtime; packaging does not require installing a native compiler.
 
 ## Getting started
 
@@ -172,6 +187,7 @@ npm start          # Run the Electron app in development mode
 npm run typecheck  # Run the TypeScript compiler without emitting files
 npm run lint       # Run oxlint and formatting checks
 npm run lint:fix   # Apply lint fixes and formatting
+npm run test:memory # Test SQLite memory operations and tool permissions
 npm run package    # Package the app
 npm run make       # Build platform installers/packages
 npm run release    # Publish a release
@@ -226,7 +242,9 @@ The app limits search responses to 1 MB and returns at most 10 requested results
 - Agent mode is intentionally bounded by tool policies, output limits, and cancellation controls.
 - Conversation state is stored in the renderer while provider credentials use separate encrypted main-process storage.
 - Checklist state is held in memory and does not survive an application restart.
-- No automated test suite is currently included in the repository.
+- Memory retrieval currently uses FTS5 keyword matching; semantic embeddings are not enabled.
+- Automatic project-specific retrieval requires launching from within a Git working tree. Other conversations use global memories unless a project scope is explicitly provided.
+- The SQLite N-API prebuild has been smoke-tested in Electron on Windows. Full macOS/Linux packaging and runtime validation remain outstanding.
 
 ## License
 

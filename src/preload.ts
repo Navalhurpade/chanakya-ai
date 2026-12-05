@@ -39,6 +39,19 @@ import {
   terminalSessionInputSchema,
   terminalSessionResultSchema,
 } from './shared/terminal-contracts';
+import {
+  memoryChannels,
+  memoryClearInputSchema,
+  memoryClearResultSchema,
+  memoryDeleteInputSchema,
+  memoryDeleteResultSchema,
+  memoryListInputSchema,
+  memoryListResultSchema,
+  memorySaveInputSchema,
+  memorySaveResultSchema,
+  memoryUpdateInputSchema,
+  memoryRecordSchema,
+} from './shared/memory-contracts';
 
 const api: DesktopApi = {
   chat: {
@@ -126,6 +139,43 @@ const api: DesktopApi = {
           saveSearchProviderInputSchema.parse(input),
         ),
       ),
+  },
+  memory: {
+    list: async (input) =>
+      memoryListResultSchema.parse(
+        await ipcRenderer.invoke(
+          memoryChannels.list,
+          memoryListInputSchema.parse(input),
+        ),
+      ),
+    save: async (input) =>
+      memorySaveResultSchema.parse(
+        await ipcRenderer.invoke(
+          memoryChannels.save,
+          memorySaveInputSchema.parse(input),
+        ),
+      ),
+    update: async (input) =>
+      memoryRecordSchema.parse(
+        await ipcRenderer.invoke(
+          memoryChannels.update,
+          memoryUpdateInputSchema.parse(input),
+        ),
+      ),
+    delete: async (id) =>
+      memoryDeleteResultSchema.parse(
+        await ipcRenderer.invoke(
+          memoryChannels.delete,
+          memoryDeleteInputSchema.parse({ id }),
+        ),
+      ).deleted,
+    clearAll: async () =>
+      memoryClearResultSchema.parse(
+        await ipcRenderer.invoke(
+          memoryChannels.clear,
+          memoryClearInputSchema.parse({ confirmed: true }),
+        ),
+      ).deletedCount,
   },
   attachments: {
     pickFiles: async () =>

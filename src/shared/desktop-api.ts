@@ -5,6 +5,13 @@ import type {
 } from './search-provider-contracts';
 import type { AttachedFile } from './attachment-contracts';
 import type {
+  MemoryListInput,
+  MemoryRecord,
+  MemorySaveInput,
+  MemorySaveResult,
+  MemoryUpdateInput,
+} from './memory-contracts';
+import type {
   AgentEvent,
   SendMessageInput,
   ToolApprovalDecisionInput,
@@ -41,6 +48,13 @@ export type DesktopApi = {
   searchProvider: {
     get: () => Promise<SearchProviderSettings>;
     save: (input: SaveSearchProviderInput) => Promise<SearchProviderSettings>;
+  };
+  memory: {
+    list: (input: MemoryListInput) => Promise<MemoryRecord[]>;
+    save: (input: MemorySaveInput) => Promise<MemorySaveResult>;
+    update: (input: MemoryUpdateInput) => Promise<MemoryRecord>;
+    delete: (id: string) => Promise<boolean>;
+    clearAll: () => Promise<number>;
   };
   attachments: {
     pickFiles: () => Promise<AttachedFile[]>;

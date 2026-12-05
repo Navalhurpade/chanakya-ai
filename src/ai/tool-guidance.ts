@@ -5,9 +5,9 @@ export const WEB_TOOL_SELECTION_GUIDANCE = `For public web research, use search_
 export const USER_CLARIFICATION_GUIDANCE = `The ask_user tool is available to you in Ask and Agent mode. When the user explicitly asks you to ask questions or clarify details before proceeding, you MUST call ask_user immediately; do not claim that you lack a question-asking tool. Do not put unanswered questions in a plan, progress message, or final response. Group the needed questions into one form, wait for the user's answers, and then continue using those answers.`;
 
 export const EXECUTOR_TOOL_INVENTORY = `Executor tool inventory:
-- Read-only: get_environment, list_files, read_file, search_web, scrape_web.
+- Read-only: get_environment, list_files, read_file, search_web, scrape_web, memory_search.
 - Task checklist: manage_todo, scoped to the conversation and automatically included in future turns while unfinished.
-- Actions: terminal, edit_file, write_file.
+- Actions: terminal, edit_file, write_file, memory_save, memory_update, memory_delete.
 - User clarification: ask_user, which pauses execution until the user submits structured answers.
 - Use list_files/read_file to inspect repository content, edit_file for precise existing-source changes, and write_file only for new files or supported configuration files.`;
 

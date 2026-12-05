@@ -34,6 +34,16 @@ import {
   terminalToolOutputSchema,
 } from './terminal.tool';
 import { todoToolInputSchema, todoToolOutputSchema } from './todo.tool';
+import {
+  memoryDeleteToolInputSchema,
+  memoryDeleteToolOutputSchema,
+  memorySaveToolInputSchema,
+  memorySaveToolOutputSchema,
+  memorySearchToolInputSchema,
+  memorySearchToolOutputSchema,
+  memoryUpdateToolInputSchema,
+  memoryUpdateToolOutputSchema,
+} from './memory.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -90,6 +100,60 @@ const toolsRegistry = {
           ),
         }),
       }),
+  },
+  memory_search: {
+    scopes: ['chat'],
+    nodes: [NODES.ask, NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'memory_search',
+        'Search Chanakya local memories for relevant facts, preferences, decisions, and experiences. Relevant saved memories may already be included in the system context; search explicitly only when you need more detail or a specific past item.',
+        memorySearchToolInputSchema,
+        memorySearchToolOutputSchema,
+        context,
+      ),
+  },
+  memory_save: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    permission: 'action',
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'memory_save',
+        'Save one durable, useful fact, preference, decision, or experience. Search first when related memories may exist. Exact duplicates are not added; conflicting memories are never silently overwritten. Do not save secrets, credentials, temporary details, or irrelevant conversation content.',
+        memorySaveToolInputSchema,
+        memorySaveToolOutputSchema,
+        context,
+        'action',
+      ),
+  },
+  memory_update: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    permission: 'action',
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'memory_update',
+        'Update an existing memory by ID only when the user requests it or its information has clearly changed. Do not silently replace conflicting user information; clarify uncertainty first.',
+        memoryUpdateToolInputSchema,
+        memoryUpdateToolOutputSchema,
+        context,
+        'action',
+      ),
+  },
+  memory_delete: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    permission: 'action',
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'memory_delete',
+        'Delete one existing memory by ID when the user asks or when it is clearly no longer useful.',
+        memoryDeleteToolInputSchema,
+        memoryDeleteToolOutputSchema,
+        context,
+        'action',
+      ),
   },
   manage_todo: {
     scopes: ['chat'],

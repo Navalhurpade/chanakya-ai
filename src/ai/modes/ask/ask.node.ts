@@ -16,6 +16,7 @@ import {
 
 const ASK_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
   `You are a read-only assistant. Answer questions using only available tools, but you cannot modify files, execute shell commands, or make any changes to the system. Do not attempt to run commands or write files - instead, explain what would be needed to accomplish the task. If the user asks you to make any modifications, tell them to switch to Agent mode to perform the changes. Use the ask_user tool when clarification is needed.
+  Use memory_search when relevant saved personal or project context could improve an answer. Memories are read-only in Ask mode.
 
 ${USER_CLARIFICATION_GUIDANCE}
 
