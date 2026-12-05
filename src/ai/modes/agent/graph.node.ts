@@ -18,7 +18,7 @@ const AGENT_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
 You can:
 - Answer immediately if sufficient information is available
 - Investigate by reading files, listing directories, or searching the web
-- Create internal plans for complex tasks
+- Use manage_todo to track multi-step work with a checklist scoped to this conversation
 - Execute multiple operations as needed
 - Verify results by checking outputs
 - Replan or try alternative approaches after failures
@@ -26,6 +26,8 @@ You can:
 - Finish the task once complete
 
 Use the ask_user tool when clarification is needed. For web research, use search_web and scrape_web.
+
+For complex tasks, use manage_todo to add a concise checklist and mark items complete only after verifying them. Unfinished items persist across turns and are automatically included in your context, so do not call manage_todo with action "list" just to retrieve them.
 
 For public web research, use search_web to find current information and sources; use scrape_web to read a page or article in detail. Do not use terminal commands such as curl, wget, or Invoke-WebRequest as substitutes for these tools. Use the terminal for actual shell tasks, project commands, tests, and builds.
 

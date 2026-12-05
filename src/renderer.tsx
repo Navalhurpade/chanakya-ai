@@ -1905,6 +1905,10 @@ function getToolActivityLabel(
       return activity.status === 'complete'
         ? 'Checked environment'
         : 'Checking environment';
+    case 'manage_todo':
+      return activity.status === 'complete'
+        ? 'Updated checklist'
+        : 'Updating checklist';
     case 'terminal':
       return activity.status === 'complete' ? 'Ran command' : 'Running command';
     default:
@@ -1925,6 +1929,8 @@ function getToolActivityIcon(toolName: string) {
       return <List size={12} />;
     case 'terminal':
       return <Terminal size={12} />;
+    case 'manage_todo':
+      return <CheckCircle size={12} />;
     default:
       return <Sparkles size={12} />;
   }

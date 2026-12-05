@@ -97,10 +97,15 @@ export async function generateModelResponse(
     provider.kind === 'google'
       ? ensureGooglePromptEndsWithUser(messages, node)
       : messages;
+  const conversationContext = options.toolRuntime.getConversationContext?.(
+    options.conversationId,
+  );
 
   const result = streamText({
     model: getLanguageModel(provider),
-    system: systemPrompt,
+    system: conversationContext
+      ? `${systemPrompt}\n\n${conversationContext}`
+      : systemPrompt,
     messages: promptMessages,
     abortSignal: options.signal,
     tools,

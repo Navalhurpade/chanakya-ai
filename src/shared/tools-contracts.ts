@@ -21,6 +21,7 @@ export interface ToolRuntime {
     invocation: ToolInvocation,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult>;
+  getConversationContext?(conversationId: string): string | undefined;
 }
 
 export type ToolApprovalDecision = 'approved' | 'denied';

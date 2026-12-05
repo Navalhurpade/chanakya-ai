@@ -33,6 +33,7 @@ import {
   terminalToolInputSchema,
   terminalToolOutputSchema,
 } from './terminal.tool';
+import { todoToolInputSchema, todoToolOutputSchema } from './todo.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -89,6 +90,18 @@ const toolsRegistry = {
           ),
         }),
       }),
+  },
+  manage_todo: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      createRuntimeTool(
+        'manage_todo',
+        'Manage the current conversation checklist. Add items before starting multi-step work, mark items complete only after verifying them, and remove items that are no longer needed. Unfinished items are automatically included in future turns, so use list only when you need to inspect completed items too.',
+        todoToolInputSchema,
+        todoToolOutputSchema,
+        context,
+      ),
   },
   terminal: {
     scopes: ['chat'],

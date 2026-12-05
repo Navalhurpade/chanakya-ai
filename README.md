@@ -9,6 +9,7 @@ Chanakya AI is a desktop AI assistant built with Electron, React, and TypeScript
 - **Ask mode** - answers questions and can inspect files or use the internet, but cannot modify files or run shell commands.
 - **Agent mode** - can investigate, plan, call tools, modify project files, run commands, verify results, and continue until the task is complete.
 - **Structured clarification** - the assistant can pause and ask one or more single-choice, multiple-choice, text, or yes/no questions.
+- **Task checklist** - Agent mode can create, review, complete, and remove checklist items while working through a multi-step task. Unfinished items are scoped to the conversation and automatically included in future turns.
 - **Streaming responses** - assistant text, reasoning segments, model metadata, agent stages, and tool activity are updated in real time.
 - **Run cancellation** - active generations and pending tool interactions can be cancelled.
 
@@ -44,6 +45,7 @@ Available tools include:
 - `search_web` - searches a configured search endpoint.
 - `scrape_web` - extracts readable public web pages into Markdown and can crawl same-domain pages.
 - `ask_user` - requests structured clarification from the user.
+- `manage_todo` - maintains a bounded conversation checklist; unfinished items are automatically included in future turns and completed or removed items are no longer injected.
 
 ### Document attachments
 
@@ -223,6 +225,7 @@ The app limits search responses to 1 MB and returns at most 10 requested results
 - Ask mode prevents mutations and shell execution even if the model requests them.
 - Agent mode is intentionally bounded by tool policies, output limits, and cancellation controls.
 - Conversation state is stored in the renderer while provider credentials use separate encrypted main-process storage.
+- Checklist state is held in memory and does not survive an application restart.
 - No automated test suite is currently included in the repository.
 
 ## License
