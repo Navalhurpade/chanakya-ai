@@ -8,6 +8,8 @@ import { registerAttachmentIpc } from './main/attachment-ipc';
 import { registerChatIpc } from './main/chat-ipc';
 import { registerMemoryIpc } from './main/memory-ipc';
 import { MemoryStore } from './main/memory-store';
+import { registerSkillsIpc } from './main/skills-ipc';
+import { SkillStore } from './main/skill-store';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
 import {
   loadSearchProviderForTool,
@@ -109,6 +111,13 @@ app.whenReady().then(() => {
   registerProviderIpc(isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
   registerMemoryIpc(memoryStore, isTrustedRendererSender);
+  const skillStore = new SkillStore(
+    app.isPackaged
+      ? path.join(process.resourcesPath, 'skills')
+      : path.join(app.getAppPath(), 'skills'),
+    app.getPath('userData'),
+  );
+  registerSkillsIpc(skillStore, isTrustedRendererSender);
   registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);

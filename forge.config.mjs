@@ -9,6 +9,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
 const config = {
   packagerConfig: {
+    extraResource: ['skills'],
     asar: {
       unpack: '**/*.node',
     },

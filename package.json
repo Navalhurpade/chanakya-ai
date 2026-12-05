@@ -19,7 +19,8 @@
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
-    "test:memory": "tsx --test tests/memory.test.ts"
+    "test:memory": "tsx --test tests/memory.test.ts",
+    "test:skills": "tsx --test tests/skills.test.ts"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

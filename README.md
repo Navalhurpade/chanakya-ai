@@ -75,6 +75,13 @@ Available tools include:
 - Agent instructions support explicit “remember this” requests and lightweight extraction of durable information from meaningful completed work. Exact duplicates are ignored, credentials are rejected, and saves never overwrite existing records.
 - Manage, search, edit, delete, or clear memories in **Settings → Memory**. Clearing all memories requires confirmation.
 
+### Skill package storage
+
+- Built-in skill packages are read-only resources under `resources/skills` in packaged builds and `skills/` in development.
+- User-installed skill packages are copied intact into Electron's user-data `skills/` directory; installation metadata and enabled state are stored in the versioned `skills-manifest.json`.
+- Skill packages are validated from their `SKILL.md` frontmatter and filesystem structure. Scripts are never executed during installation, discovery, or validation.
+- Built-in skills can be enabled or disabled but cannot be uninstalled. This storage foundation intentionally does not activate skills automatically or provide a Skills Manager UI.
+
 ### Security and execution boundaries
 
 - The renderer is isolated from Node.js and uses a context bridge.

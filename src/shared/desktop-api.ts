@@ -26,6 +26,7 @@ import type {
   TerminalSessionInput,
   TerminalSessionResult,
 } from './terminal-contracts';
+import type { SkillRecord } from './skill-contracts';
 
 export type DesktopApi = {
   chat: {
@@ -55,6 +56,12 @@ export type DesktopApi = {
     update: (input: MemoryUpdateInput) => Promise<MemoryRecord>;
     delete: (id: string) => Promise<boolean>;
     clearAll: () => Promise<number>;
+  };
+  skills: {
+    list: () => Promise<SkillRecord[]>;
+    install: () => Promise<SkillRecord | null>;
+    setEnabled: (id: string, enabled: boolean) => Promise<SkillRecord>;
+    uninstall: (id: string) => Promise<void>;
   };
   attachments: {
     pickFiles: () => Promise<AttachedFile[]>;

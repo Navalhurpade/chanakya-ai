@@ -52,6 +52,17 @@ import {
   memoryUpdateInputSchema,
   memoryRecordSchema,
 } from './shared/memory-contracts';
+import {
+  setSkillEnabledInputSchema,
+  skillChannels,
+  skillInstallInputSchema,
+  skillInstallResultSchema,
+  skillListInputSchema,
+  skillListResultSchema,
+  skillRecordSchema,
+  skillUninstallInputSchema,
+  skillUninstallResultSchema,
+} from './shared/skill-contracts';
 
 const api: DesktopApi = {
   chat: {
@@ -176,6 +187,37 @@ const api: DesktopApi = {
           memoryClearInputSchema.parse({ confirmed: true }),
         ),
       ).deletedCount,
+  },
+  skills: {
+    list: async () =>
+      skillListResultSchema.parse(
+        await ipcRenderer.invoke(
+          skillChannels.list,
+          skillListInputSchema.parse({}),
+        ),
+      ),
+    install: async () =>
+      skillInstallResultSchema.parse(
+        await ipcRenderer.invoke(
+          skillChannels.install,
+          skillInstallInputSchema.parse({}),
+        ),
+      ),
+    setEnabled: async (id, enabled) =>
+      skillRecordSchema.parse(
+        await ipcRenderer.invoke(
+          skillChannels.setEnabled,
+          setSkillEnabledInputSchema.parse({ id, enabled }),
+        ),
+      ),
+    uninstall: async (id) => {
+      skillUninstallResultSchema.parse(
+        await ipcRenderer.invoke(
+          skillChannels.uninstall,
+          skillUninstallInputSchema.parse({ id }),
+        ),
+      );
+    },
   },
   attachments: {
     pickFiles: async () =>

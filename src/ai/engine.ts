@@ -1,9 +1,4 @@
-import {
-  registerTelemetry,
-  stepCountIs,
-  streamText,
-  type ModelMessage,
-} from 'ai';
+import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
 import {
   NODES,
   type AgentStage,
@@ -49,17 +44,11 @@ export type GenerateResponseOptions = {
   onReasoningActivity: (activity: ReasoningSegment) => void;
   onAgentStepCompleted: () => void;
   toolRuntime: ToolRuntime;
-  requestToolApproval: (
-    request: ToolApprovalRequest,
-    context: ToolExecutionContext,
-  ) => Promise<ToolApprovalDecision>;
+  requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
   requestUserQuestions: UserQuestionRequester;
 };
 
-function ensureGooglePromptEndsWithUser(
-  messages: ModelMessage[],
-  _node: ToolNode,
-): ModelMessage[] {
+function ensureGooglePromptEndsWithUser(messages: ModelMessage[], _node: ToolNode): ModelMessage[] {
   if (messages.at(-1)?.role !== 'assistant') return messages;
 
   const continuation = 'Continue with the requested task.';
@@ -93,13 +82,8 @@ export async function generateModelResponse(
     internetEnabled: options.internetEnabled,
     toolPermissionMode: options.toolPermissionMode,
   });
-  const promptMessages =
-    provider.kind === 'google'
-      ? ensureGooglePromptEndsWithUser(messages, node)
-      : messages;
-  const latestUserMessage =
-    [...messages].reverse().find((message) => message.role === 'user')
-      ?.content ?? '';
+  const promptMessages = provider.kind === 'google' ? ensureGooglePromptEndsWithUser(messages, node) : messages;
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
   const conversationContext = options.toolRuntime.getConversationContext?.(
     options.conversationId,
     typeof latestUserMessage === 'string' ? latestUserMessage : '',
@@ -107,9 +91,7 @@ export async function generateModelResponse(
 
   const result = streamText({
     model: getLanguageModel(provider),
-    system: conversationContext
-      ? `${systemPrompt}\n\n${conversationContext}`
-      : systemPrompt,
+    system: conversationContext ? `${systemPrompt}\n\n${conversationContext}` : systemPrompt,
     messages: promptMessages,
     abortSignal: options.signal,
     tools,
@@ -157,12 +139,7 @@ export async function generateModelResponse(
     });
   };
   const appendReasoning = (providerId: string, text: string) => {
-    if (
-      !activeReasoning ||
-      activeReasoning.providerId !== providerId ||
-      activeReasoning.truncated
-    )
-      return;
+    if (!activeReasoning || activeReasoning.providerId !== providerId || activeReasoning.truncated) return;
 
     const truncationNotice = '\n[Reasoning text truncated.]';
     const updatedText = activeReasoning.text + text;
@@ -171,42 +148,29 @@ export async function generateModelResponse(
       return;
     }
 
-    activeReasoning.text =
-      updatedText.slice(0, reasoningTextLimit - truncationNotice.length) +
-      truncationNotice;
+    activeReasoning.text = updatedText.slice(0, reasoningTextLimit - truncationNotice.length) + truncationNotice;
     activeReasoning.truncated = true;
   };
 
   try {
     for await (const part of result.fullStream) {
-      if (
-        part.type !== 'reasoning-start' &&
-        part.type !== 'reasoning-delta' &&
-        part.type !== 'reasoning-end'
-      ) {
-        console.log('finishReasoning type-> ', part.type);
-
+      if (part.type !== 'reasoning-start' && part.type !== 'reasoning-delta' && part.type !== 'reasoning-end') {
         finishReasoning();
       }
 
       switch (part.type) {
         case 'text-delta':
-          console.log('text-delta-> ', part.text);
-
           response += part.text;
           options.onTextDelta(part.text);
           break;
         case 'reasoning-start':
-          console.log('reasoning-start-> ', part.id);
           startReasoning(part.id);
           break;
         case 'reasoning-delta':
-          console.log('reasoning-delta-> ', part.text);
           startReasoning(part.id);
           appendReasoning(part.id, part.text);
           break;
         case 'reasoning-end':
-          console.log('reasoning-end-> ', part.id);
           if (activeReasoning?.providerId === part.id) finishReasoning();
           break;
         case 'finish-step':
@@ -257,10 +221,7 @@ export async function generateModelResponse(
     ([name]) => name.toLowerCase() === 'x-routed-via',
   )?.[1];
   options.onModelInfo({
-    model: (bodyModel || responseMetadata.modelId || provider.model).slice(
-      0,
-      160,
-    ),
+    model: (bodyModel || responseMetadata.modelId || provider.model).slice(0, 160),
     ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
   });
   return response;
@@ -275,8 +236,7 @@ function formatToolValue(value: unknown): string {
 }
 
 function formatToolError(error: unknown): string {
-  const message =
-    error instanceof Error ? error.message : formatToolValue(error);
+  const message = error instanceof Error ? error.message : formatToolValue(error);
   return message.slice(0, 2_000);
 }
 
