@@ -1,15 +1,24 @@
 import {
   ArrowUpRight,
+  ArrowLeft,
+  Check,
   ChevronDown,
   ChevronRight,
   Circle,
+  Database,
   Eye,
   Globe,
+  Grid2X2,
+  KeyRound,
   Lightbulb,
+  LockKeyhole,
   MessageCircle,
   MoreHorizontal,
+  Moon,
   Paperclip,
+  Palette,
   PanelLeft,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -18,6 +27,7 @@ import {
   Square,
   Sparkles,
   Sun,
+  Trash2,
   X,
   Zap,
   Terminal,
@@ -77,9 +87,10 @@ import {
 import type { TerminalApprovalRequest } from './shared/terminal-contracts';
 import type { ChatMessage } from './stores/chat-store';
 import { useChatStore } from './stores/chat-store';
+import type { SkillRecord } from './shared/skill-contracts';
 import './index.css';
 
-type SettingsTab = 'providers' | 'search' | 'models' | 'memory' | 'general';
+type SettingsTab = 'appearance' | 'providers' | 'memory' | 'skills';
 type MemoryDraft = {
   id?: string;
   type: MemoryType;
@@ -89,11 +100,10 @@ type MemoryDraft = {
 };
 type AccentPreset = { name: string; color: string };
 const ACCENT_PRESETS: AccentPreset[] = [
-  { name: 'Emerald', color: '#0f9f68' },
-  { name: 'Blue', color: '#2563eb' },
-  { name: 'Violet', color: '#7c3aed' },
-  { name: 'Amber', color: '#b45309' },
-  { name: 'Rose', color: '#e11d48' },
+  { name: 'Iris', color: '#7252dc' },
+  { name: 'Ocean', color: '#1674aa' },
+  { name: 'Jade', color: '#0d8065' },
+  { name: 'Rose', color: '#b33460' },
 ];
 const DEFAULT_ACCENT = ACCENT_PRESETS[0].color;
 
@@ -263,7 +273,7 @@ function App() {
   const [draftPermissionMode, setDraftPermissionMode] =
     useState<ToolPermissionMode>('ask');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(
     initialProviderSettings,
   );
@@ -290,6 +300,9 @@ function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('chanakya-theme') === 'light' ? 'light' : 'dark',
   );
+  const [reduceMotion, setReduceMotion] = useState(
+    () => localStorage.getItem('chanakya-reduce-motion') === 'true',
+  );
   const [accentColor, setAccentColor] = useState(() => {
     const savedAccent = localStorage.getItem('chanakya-accent');
     return isHexColor(savedAccent) ? savedAccent : DEFAULT_ACCENT;
@@ -301,7 +314,9 @@ function App() {
     const root = document.documentElement;
     localStorage.setItem('chanakya-theme', theme);
     localStorage.setItem('chanakya-accent', accentColor);
+    localStorage.setItem('chanakya-reduce-motion', String(reduceMotion));
     root.style.setProperty('--accent', getThemeAccent(accentColor, theme));
+    root.dataset.reduceMotion = String(reduceMotion);
     if (theme === 'light') {
       root.setAttribute('data-theme', 'light');
       root.style.setProperty('color-scheme', 'light');
@@ -309,7 +324,7 @@ function App() {
       root.removeAttribute('data-theme');
       root.style.setProperty('color-scheme', 'dark');
     }
-  }, [theme, accentColor]);
+  }, [theme, accentColor, reduceMotion]);
 
   const approvalPreview = pendingApproval
     ? getApprovalPreview(pendingApproval)
@@ -1235,15 +1250,19 @@ function App() {
       </main>
 
       {settingsOpen && (
-        <SettingsModal
+        <SettingsScreen
           activeTab={settingsTab}
           settings={providerSettings}
           searchSettings={searchProviderSettings}
           accentColor={accentColor}
+          theme={theme}
+          reduceMotion={reduceMotion}
           loading={settingsLoading}
           error={settingsError}
           onClose={() => setSettingsOpen(false)}
           onSelectTab={setSettingsTab}
+          onThemeChange={setTheme}
+          onToggleReduceMotion={() => setReduceMotion((current) => !current)}
           onSettingsChange={setProviderSettings}
           onSearchSettingsChange={(settings) => {
             setSearchProviderSettings(settings);
@@ -1978,15 +1997,19 @@ function getToolStatusLabel(
   }
 }
 
-function SettingsModal({
+function SettingsScreen({
   activeTab,
   settings,
   searchSettings,
   accentColor,
+  theme,
+  reduceMotion,
   loading,
   error,
   onClose,
   onSelectTab,
+  onThemeChange,
+  onToggleReduceMotion,
   onSettingsChange,
   onSearchSettingsChange,
   onAccentColorChange,
@@ -1996,10 +2019,14 @@ function SettingsModal({
   settings: ProviderSettings;
   searchSettings: SearchProviderSettings;
   accentColor: string;
+  theme: 'dark' | 'light';
+  reduceMotion: boolean;
   loading: boolean;
   error: string;
   onClose: () => void;
   onSelectTab: (tab: SettingsTab) => void;
+  onThemeChange: (theme: 'dark' | 'light') => void;
+  onToggleReduceMotion: () => void;
   onSettingsChange: (settings: ProviderSettings) => void;
   onSearchSettingsChange: (settings: SearchProviderSettings) => void;
   onAccentColorChange: (color: string) => void;
@@ -2056,289 +2083,360 @@ function SettingsModal({
     }
   }
 
+  const tabs: {
+    id: SettingsTab;
+    label: string;
+    icon: typeof Palette;
+  }[] = [
+    { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'providers', label: 'Providers & search', icon: KeyRound },
+    { id: 'memory', label: 'Local memory', icon: Database },
+    { id: 'skills', label: 'Skills marketplace', icon: Grid2X2 },
+  ];
+  const pageInfo: Record<SettingsTab, { number: string; description: string }> =
+    {
+      appearance: {
+        number: '01',
+        description: 'Make Chanakya feel at home on your desktop.',
+      },
+      providers: {
+        number: '02',
+        description:
+          'Configure model access and the web source used in conversations.',
+      },
+      memory: {
+        number: '03',
+        description:
+          'Manage the preferences, facts, and decisions Chanakya remembers.',
+      },
+      skills: {
+        number: '04',
+        description: 'Add and manage skills available to your assistant.',
+      },
+    };
+
   return (
-    <div
-      className="modal-backdrop"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-heading"
-      >
-        <div className="modal-header">
-          <div>
-            <span className="modal-kicker">PREFERENCES</span>
-            <h2 id="settings-heading">Settings</h2>
-          </div>
+    <section className="settings-screen" aria-labelledby="settings-heading">
+      <header className="settings-topbar">
+        <div className="settings-brand">
+          <span className="brand-mark">
+            <Sparkles size={17} />
+          </span>
+          <strong>Chanakya AI</strong>
+          <span className="settings-breadcrumb-divider">/</span>
+          <span>Settings</span>
+        </div>
+        <div className="settings-topbar-actions">
+          <span className="workspace-badge">
+            <span className="state-dot" />
+            Local workspace
+          </span>
           <button
-            className="icon-button modal-close"
-            onClick={onClose}
-            aria-label="Close settings"
+            className="settings-theme-button"
+            onClick={() => onThemeChange(theme === 'dark' ? 'light' : 'dark')}
           >
-            <X size={18} />
+            {theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
+            {theme === 'dark' ? 'Dark' : 'Light'}
+          </button>
+          <button
+            className="icon-button settings-window-close"
+            onClick={onClose}
+            aria-label="Back to workspace"
+            title="Back to workspace"
+          >
+            <X size={16} />
           </button>
         </div>
-        <div className="settings-tabs">
-          {(
-            ['providers', 'search', 'models', 'memory', 'general'] as const
-          ).map((tab) => (
-            <button
-              className={`settings-tab${activeTab === tab ? ' active' : ''}`}
-              key={tab}
-              onClick={() => onSelectTab(tab)}
-            >
-              {tab[0].toUpperCase() + tab.slice(1)}
-            </button>
-          ))}
-        </div>
-        <div className="settings-content">
-          {activeTab === 'providers' && (
-            <section className="settings-section">
-              <div className="settings-intro">
-                <div>
-                  <h3>Provider configurations</h3>
-                  <p>
-                    API keys are encrypted with your operating system&apos;s
-                    secure credential storage. Saved keys are never sent back to
-                    the UI.
-                  </p>
-                </div>
-                <button
-                  className="provider-connect add-provider"
-                  onClick={() => {
-                    setActionError('');
-                    setEditingProvider(null);
-                    setCreating(true);
-                  }}
-                >
-                  <Plus size={14} /> Add provider
-                </button>
-              </div>
-              {(error || actionError) && (
-                <div className="settings-error">{actionError || error}</div>
-              )}
-              {loading ? (
-                <div className="settings-loading">Loading providers…</div>
-              ) : settings.providers.length === 0 && !creating ? (
-                <div className="provider-empty">
-                  <Sparkles size={18} />
-                  <strong>No providers configured</strong>
-                  <span>Add a provider to choose a model.</span>
-                </div>
-              ) : (
-                <div className="provider-list">
-                  {settings.providers.map((provider) => (
-                    <div className="provider-card" key={provider.id}>
-                      <div className="provider-card-main">
-                        <span className={`provider-logo ${provider.kind}`}>
-                          {providerKinds
-                            .find((item) => item.kind === provider.kind)
-                            ?.name.slice(0, 1) ?? 'P'}
-                        </span>
-                        <span className="provider-info">
-                          <strong>{provider.name}</strong>
-                          <small>{provider.model}</small>
-                        </span>
-                        <span className="provider-status">
-                          {!provider.enabled
-                            ? 'Disabled'
-                            : provider.hasApiKey
-                              ? 'Key saved'
-                              : 'No API key'}
-                        </span>
-                      </div>
-                      <div className="provider-actions">
-                        <button
-                          className="provider-action"
-                          onClick={() => onSelectProvider(provider.id)}
-                          disabled={
-                            !provider.enabled ||
-                            settings.selectedProviderId === provider.id
-                          }
-                        >
-                          {settings.selectedProviderId === provider.id
-                            ? 'Selected'
-                            : 'Use model'}
-                        </button>
-                        <button
-                          className="provider-action"
-                          onClick={() => {
-                            setActionError('');
-                            setCreating(false);
-                            setEditingProvider(provider);
-                          }}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          className="provider-action"
-                          onClick={() =>
-                            void updateEnabled(provider, !provider.enabled)
-                          }
-                        >
-                          {provider.enabled ? 'Disable' : 'Enable'}
-                        </button>
-                        <button
-                          className="provider-action danger"
-                          onClick={() => void removeProvider(provider.id)}
-                        >
-                          Remove
-                        </button>
-                      </div>
+      </header>
+      <div className="settings-layout">
+        <aside className="settings-sidebar">
+          <button className="settings-back-button" onClick={onClose}>
+            <ArrowLeft size={15} />
+            Back to workspace
+          </button>
+          <div className="settings-nav-label">PREFERENCES</div>
+          <nav className="settings-navigation" aria-label="Settings sections">
+            {tabs.map(({ id, label, icon: Icon }) => (
+              <button
+                className={`settings-nav-item${activeTab === id ? ' active' : ''}`}
+                key={id}
+                onClick={() => onSelectTab(id)}
+              >
+                <Icon size={15} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="settings-sidebar-footer">
+            <span className="local-dot" />
+            Stored on this device
+          </div>
+        </aside>
+        <main className="settings-main">
+          <header className="settings-page-heading">
+            <div className="settings-page-copy">
+              <span className="settings-page-kicker">
+                {pageInfo[activeTab].number} <span>/</span> PREFERENCES
+              </span>
+              <h1 id="settings-heading">
+                {tabs.find((tab) => tab.id === activeTab)?.label}
+              </h1>
+              <p>{pageInfo[activeTab].description}</p>
+            </div>
+            {activeTab === 'providers' && (
+              <button
+                className="provider-connect add-provider"
+                onClick={() => {
+                  setActionError('');
+                  setEditingProvider(null);
+                  setCreating(true);
+                }}
+              >
+                <Plus size={14} /> Add provider
+              </button>
+            )}
+          </header>
+          <div className="settings-content">
+            {activeTab === 'providers' && (
+              <div className="providers-settings-grid">
+                <section className="settings-section">
+                  <div className="settings-intro">
+                    <div>
+                      <h3>Provider configurations</h3>
+                      <p>
+                        API keys are encrypted with your operating system&apos;s
+                        secure credential storage. Saved keys are never sent
+                        back to the UI.
+                      </p>
                     </div>
-                  ))}
-                </div>
-              )}
-              {(creating || editingProvider) && (
-                <ProviderForm
-                  provider={editingProvider ?? undefined}
-                  saving={saving}
-                  error={actionError}
-                  onCancel={() => {
-                    setCreating(false);
-                    setEditingProvider(null);
-                    setActionError('');
-                  }}
-                  onSave={saveProvider}
-                />
-              )}
-            </section>
-          )}
-          {activeTab === 'search' && (
-            <section className="settings-section">
-              <div className="settings-intro">
-                <div>
-                  <h3>Web search</h3>
-                  <p>
-                    Connect an HTTP search endpoint. Custom headers are
-                    encrypted and never returned to the UI.
-                  </p>
-                </div>
+                  </div>
+                  {(error || actionError) && (
+                    <div className="settings-error">{actionError || error}</div>
+                  )}
+                  {loading ? (
+                    <div className="settings-loading">Loading providers…</div>
+                  ) : settings.providers.length === 0 && !creating ? (
+                    <div className="provider-empty">
+                      <Sparkles size={18} />
+                      <strong>No providers configured</strong>
+                      <span>Add a provider to choose a model.</span>
+                    </div>
+                  ) : (
+                    <div className="provider-list">
+                      {settings.providers.map((provider) => (
+                        <div className="provider-card" key={provider.id}>
+                          <div className="provider-card-main">
+                            <span className={`provider-logo ${provider.kind}`}>
+                              {providerKinds
+                                .find((item) => item.kind === provider.kind)
+                                ?.name.slice(0, 1) ?? 'P'}
+                            </span>
+                            <span className="provider-info">
+                              <strong>{provider.name}</strong>
+                              <small>{provider.model}</small>
+                            </span>
+                            <span className="provider-status">
+                              {!provider.enabled
+                                ? 'Disabled'
+                                : provider.hasApiKey
+                                  ? 'Key saved'
+                                  : 'No API key'}
+                            </span>
+                          </div>
+                          <div className="provider-actions">
+                            <button
+                              className="provider-action"
+                              onClick={() => onSelectProvider(provider.id)}
+                              disabled={
+                                !provider.enabled ||
+                                settings.selectedProviderId === provider.id
+                              }
+                            >
+                              {settings.selectedProviderId === provider.id
+                                ? 'Selected'
+                                : 'Use model'}
+                            </button>
+                            <button
+                              className="provider-action"
+                              onClick={() => {
+                                setActionError('');
+                                setCreating(false);
+                                setEditingProvider(provider);
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="provider-action"
+                              onClick={() =>
+                                void updateEnabled(provider, !provider.enabled)
+                              }
+                            >
+                              {provider.enabled ? 'Disable' : 'Enable'}
+                            </button>
+                            <button
+                              className="provider-action danger"
+                              onClick={() => void removeProvider(provider.id)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(creating || editingProvider) && (
+                    <ProviderForm
+                      provider={editingProvider ?? undefined}
+                      saving={saving}
+                      error={actionError}
+                      onCancel={() => {
+                        setCreating(false);
+                        setEditingProvider(null);
+                        setActionError('');
+                      }}
+                      onSave={saveProvider}
+                    />
+                  )}
+                </section>
+                <section className="settings-section">
+                  <div className="settings-intro">
+                    <div>
+                      <h3>Web search</h3>
+                      <p>
+                        Connect an HTTP search endpoint. Custom headers are
+                        encrypted and never returned to the UI.
+                      </p>
+                    </div>
+                  </div>
+                  {error && <div className="settings-error">{error}</div>}
+                  {loading ? (
+                    <div className="settings-loading">
+                      Loading search settings…
+                    </div>
+                  ) : (
+                    <SearchProviderForm
+                      settings={searchSettings}
+                      saving={saving}
+                      error={actionError}
+                      onSave={saveSearchProvider}
+                    />
+                  )}
+                </section>
               </div>
-              {error && <div className="settings-error">{error}</div>}
-              {loading ? (
-                <div className="settings-loading">Loading search settings…</div>
-              ) : (
-                <SearchProviderForm
-                  settings={searchSettings}
-                  saving={saving}
-                  error={actionError}
-                  onSave={saveSearchProvider}
-                />
-              )}
-            </section>
-          )}
-          {activeTab === 'models' && (
-            <section className="settings-section">
-              <div className="settings-intro">
-                <h3>Choose a model</h3>
-                <p>
-                  Select a configured provider and model for new conversations.
-                </p>
-              </div>
-              {error && <div className="settings-error">{error}</div>}
-              {settings.providers.filter((provider) => provider.enabled)
-                .length === 0 ? (
-                <div className="provider-empty">
-                  <span>No enabled models yet.</span>
-                  <button
-                    className="inline-settings"
-                    onClick={() => onSelectTab('providers')}
-                  >
-                    Configure a provider
-                  </button>
-                </div>
-              ) : (
-                <div className="model-settings-list">
-                  {settings.providers
-                    .filter((provider) => provider.enabled)
-                    .map((provider) => (
-                      <button
-                        className={`model-setting-option${settings.selectedProviderId === provider.id ? ' active' : ''}`}
-                        key={provider.id}
-                        onClick={() => onSelectProvider(provider.id)}
-                      >
-                        <span className="model-setting-copy">
-                          <strong>{provider.name}</strong>
-                          <small>{provider.model}</small>
-                        </span>
-                        <span className="model-setting-status">
-                          {settings.selectedProviderId === provider.id
-                            ? 'Current model'
-                            : 'Select'}
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              )}
-            </section>
-          )}
-          {activeTab === 'general' && (
-            <section className="settings-section">
-              <div className="settings-intro">
-                <h3>Accent color</h3>
-                <p>
-                  Pick a preset or choose a custom color. The accent is adjusted
-                  for contrast in the current theme.
-                </p>
-              </div>
-              <div className="accent-settings">
-                <div
-                  className="accent-presets"
-                  aria-label="Accent color presets"
-                >
-                  {ACCENT_PRESETS.map((preset) => (
-                    <button
-                      className="accent-preset"
-                      key={preset.name}
-                      type="button"
-                      aria-label={`${preset.name} accent`}
-                      aria-pressed={accentColor === preset.color}
-                      onClick={() => onAccentColorChange(preset.color)}
+            )}
+            {activeTab === 'appearance' && (
+              <section className="settings-section">
+                <div className="appearance-grid">
+                  <section className="settings-card theme-card">
+                    <div className="settings-card-heading">
+                      <h2>Theme</h2>
+                      <p>Choose a light or dark workspace.</p>
+                    </div>
+                    <div className="theme-options">
+                      {(['light', 'dark'] as const).map((option) => (
+                        <button
+                          key={option}
+                          className={`theme-option ${option}${theme === option ? ' selected' : ''}`}
+                          aria-pressed={theme === option}
+                          onClick={() => onThemeChange(option)}
+                        >
+                          <span className="theme-preview">
+                            <span className="theme-preview-sidebar" />
+                            <span className="theme-preview-content">
+                              <span />
+                              <span />
+                              <span />
+                            </span>
+                          </span>
+                          <span className="theme-option-label">
+                            {option === 'light' ? (
+                              <Sun size={13} />
+                            ) : (
+                              <Moon size={13} />
+                            )}
+                            {option[0].toUpperCase() + option.slice(1)}
+                            {theme === option && <Check size={13} />}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="settings-card accent-card">
+                    <div className="settings-card-heading">
+                      <h2>Accent color</h2>
+                      <p>Used for key actions, selected states, and focus.</p>
+                    </div>
+                    <div
+                      className="accent-presets"
+                      aria-label="Accent color presets"
                     >
-                      <span
-                        className="accent-swatch"
-                        style={{ backgroundColor: preset.color }}
+                      {ACCENT_PRESETS.map((preset) => (
+                        <button
+                          className="accent-preset"
+                          key={preset.name}
+                          type="button"
+                          aria-label={`${preset.name} accent`}
+                          aria-pressed={accentColor === preset.color}
+                          onClick={() => onAccentColorChange(preset.color)}
+                        >
+                          <span
+                            className="accent-swatch"
+                            style={{ backgroundColor: preset.color }}
+                          >
+                            {accentColor === preset.color && (
+                              <Check size={15} />
+                            )}
+                          </span>
+                          {preset.name}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="accent-custom">
+                      <span>Custom color</span>
+                      <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(event) =>
+                          onAccentColorChange(event.target.value)
+                        }
+                        aria-label="Choose custom accent color"
                       />
-                      {preset.name}
+                    </label>
+                    <div className="accent-preview">
+                      <span>Primary action</span>
+                      <span>Selected</span>
+                    </div>
+                  </section>
+                  <section className="settings-card reduce-motion-card">
+                    <div>
+                      <h2>Reduce motion</h2>
+                      <p>Follows the system preference by default.</p>
+                    </div>
+                    <button
+                      className={`settings-switch${reduceMotion ? ' enabled' : ''}`}
+                      role="switch"
+                      aria-checked={reduceMotion}
+                      aria-label="Reduce motion"
+                      onClick={onToggleReduceMotion}
+                    >
+                      <span />
                     </button>
-                  ))}
+                    <div className="motion-details">
+                      <span>180 ms</span> Mode switch
+                      <span>200 ms</span> Panel and approval transitions
+                      <span>150 ms</span> Control feedback
+                    </div>
+                  </section>
                 </div>
-                <label className="accent-custom">
-                  <span>Custom color</span>
-                  <input
-                    type="color"
-                    value={accentColor}
-                    onChange={(event) =>
-                      onAccentColorChange(event.target.value)
-                    }
-                    aria-label="Choose custom accent color"
-                  />
-                </label>
-              </div>
-              <div className="settings-intro">
-                <h3>Local data</h3>
-                <p>
-                  Conversations are saved in this app on this device. Provider
-                  credentials are stored separately using OS encryption.
-                </p>
-              </div>
-            </section>
-          )}
-          {activeTab === 'memory' && <MemorySettingsPanel />}
-        </div>
-        <div className="modal-footer">
-          <span>API keys are encrypted by your operating system</span>
-          <button className="done-button" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </section>
-    </div>
+              </section>
+            )}
+            {activeTab === 'memory' && <MemorySettingsPanel />}
+            {activeTab === 'skills' && <SkillsSettingsPanel />}
+          </div>
+        </main>
+      </div>
+    </section>
   );
 }
 
@@ -2347,6 +2445,7 @@ function MemorySettingsPanel() {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<MemoryListInput['scope']>('all');
   const [projectId, setProjectId] = useState('');
+  const [projectIds, setProjectIds] = useState<string[]>([]);
   const [draft, setDraft] = useState<MemoryDraft | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -2358,7 +2457,16 @@ function MemorySettingsPanel() {
     window.chanakya.memory
       .list({ scope: 'all', limit: 200 })
       .then((result) => {
-        if (active) setMemories(result);
+        if (active) {
+          setMemories(result);
+          setProjectIds([
+            ...new Set(
+              result
+                .map((memory) => memory.projectId)
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ]);
+        }
       })
       .catch((loadError: unknown) => {
         if (active) setError(getErrorMessage(loadError));
@@ -2391,7 +2499,18 @@ function MemorySettingsPanel() {
       limit: 200,
     };
     try {
-      setMemories(await window.chanakya.memory.list(input));
+      const results = await window.chanakya.memory.list(input);
+      setMemories(results);
+      if (scopeValue !== 'project') {
+        setProjectIds((current) => [
+          ...new Set([
+            ...current,
+            ...results
+              .map((memory) => memory.projectId)
+              .filter((id): id is string => Boolean(id)),
+          ]),
+        ]);
+      }
     } catch (loadError) {
       setError(getErrorMessage(loadError));
     } finally {
@@ -2490,48 +2609,67 @@ function MemorySettingsPanel() {
       </div>
 
       <form
-        className="memory-search-form"
+        className="memory-toolbar"
         onSubmit={(event) => {
           event.preventDefault();
           void loadMemories();
         }}
       >
-        <label className="settings-field memory-query">
-          <span>Search memories</span>
+        <label className="memory-search-box">
+          <Search size={15} />
           <input
             value={query}
             maxLength={1_000}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search by keyword"
+            placeholder="Search memory..."
+            aria-label="Search memory"
           />
         </label>
-        <label className="settings-field">
-          <span>Scope</span>
-          <select
-            value={scope}
-            onChange={(event) =>
-              setScope(event.target.value as MemoryListInput['scope'])
-            }
+        <div className="memory-scope-filters" aria-label="Filter by scope">
+          <button
+            type="button"
+            className={scope === 'all' ? 'active' : ''}
+            aria-pressed={scope === 'all'}
+            onClick={() => {
+              setScope('all');
+              setProjectId('');
+              void loadMemories(query, 'all', '');
+            }}
           >
-            <option value="all">All memories</option>
-            <option value="global">Global</option>
-            <option value="project">Project</option>
-          </select>
-        </label>
-        {scope === 'project' && (
-          <label className="settings-field memory-project-filter">
-            <span>Project ID</span>
-            <input
-              value={projectId}
-              maxLength={2_048}
-              onChange={(event) => setProjectId(event.target.value)}
-              placeholder="Project path or ID"
-            />
-          </label>
-        )}
-        <button className="provider-action" type="submit" disabled={loading}>
-          <Search size={12} /> Search
-        </button>
+            All scopes
+          </button>
+          <button
+            type="button"
+            className={scope === 'global' ? 'active' : ''}
+            aria-pressed={scope === 'global'}
+            onClick={() => {
+              setScope('global');
+              setProjectId('');
+              void loadMemories(query, 'global', '');
+            }}
+          >
+            Global
+          </button>
+          {projectIds.map((id) => (
+            <button
+              type="button"
+              className={
+                scope === 'project' && projectId === id ? 'active' : ''
+              }
+              aria-pressed={scope === 'project' && projectId === id}
+              key={id}
+              title={id}
+              onClick={() => {
+                setScope('project');
+                setProjectId(id);
+                void loadMemories(query, 'project', id);
+              }}
+            >
+              {getMemoryScopeLabel(id)}
+            </button>
+          ))}
+        </div>
+        <span className="memory-count">{memories.length} memories</span>
       </form>
 
       {(error || notice) && (
@@ -2606,36 +2744,42 @@ function MemorySettingsPanel() {
       {loading ? (
         <div className="settings-loading">Loading memories…</div>
       ) : memories.length ? (
-        <>
+        <div className="memory-table" role="table" aria-label="Saved memories">
+          <div className="memory-table-header" role="row">
+            <span role="columnheader">Memory</span>
+            <span role="columnheader">Type</span>
+            <span role="columnheader">Scope</span>
+            <span role="columnheader">Updated</span>
+            <span role="columnheader">Actions</span>
+          </div>
           <div className="memory-list">
             {memories.map((memory) => (
-              <article className="memory-card" key={memory.id}>
-                <div className="memory-card-heading">
-                  <span>{getMemoryTypeLabel(memory.type)}</span>
+              <article className="memory-row" key={memory.id} role="row">
+                <div className="memory-row-content" role="cell">
+                  <strong>{memory.content}</strong>
                   <small>
-                    {memory.projectId
-                      ? `Project · ${memory.projectId}`
-                      : 'Global'}
+                    Confidence {(memory.confidence * 100).toFixed(0)}%
+                    {memory.sourceConversationId &&
+                      ` · Source ${memory.sourceConversationId}`}
                   </small>
                 </div>
-                <p className="memory-card-content">{memory.content}</p>
-                <div className="memory-card-meta">
-                  <span>
-                    Confidence {(memory.confidence * 100).toFixed(0)}%
-                  </span>
-                  <span>
-                    Updated {new Date(memory.updatedAt).toLocaleDateString()}
-                  </span>
-                  {memory.sourceConversationId && (
-                    <span>
-                      Source conversation {memory.sourceConversationId}
-                    </span>
-                  )}
-                </div>
-                <div className="memory-editor-actions">
+                <span className={`memory-type-pill ${memory.type}`} role="cell">
+                  {getMemoryTypeLabel(memory.type)}
+                </span>
+                <span className="memory-scope-pill" role="cell">
+                  {memory.projectId
+                    ? getMemoryScopeLabel(memory.projectId)
+                    : 'Global'}
+                </span>
+                <span className="memory-updated" role="cell">
+                  {getMemoryUpdatedLabel(memory.updatedAt)}
+                </span>
+                <div className="memory-row-actions" role="cell">
                   <button
-                    className="provider-action"
+                    className="memory-icon-action"
                     type="button"
+                    aria-label={`Edit ${memory.content}`}
+                    title="Edit memory"
                     onClick={() =>
                       setDraft({
                         id: memory.id,
@@ -2646,30 +2790,198 @@ function MemorySettingsPanel() {
                       })
                     }
                   >
-                    Edit
+                    <Pencil size={14} />
                   </button>
                   <button
-                    className="provider-action danger"
+                    className="memory-icon-action"
                     type="button"
+                    aria-label={`Delete ${memory.content}`}
+                    title="Delete memory"
                     onClick={() => void deleteMemory(memory)}
                   >
-                    Delete
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </article>
             ))}
           </div>
-          <button
-            className="provider-action danger memory-clear"
-            type="button"
-            onClick={() => void clearMemories()}
-          >
-            Clear all memories…
-          </button>
-        </>
+        </div>
       ) : (
         <div className="provider-empty">
           {query ? 'No matching memories.' : 'No saved memories yet.'}
+        </div>
+      )}
+      <div className="memory-device-note">
+        <LockKeyhole size={13} />
+        <span>
+          Memories are stored on this device. Workspace memories are only used
+          in their assigned workspace.
+        </span>
+        <button type="button" onClick={() => void clearMemories()}>
+          Clear all
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function getMemoryScopeLabel(projectId: string) {
+  return (
+    projectId.replace(/\\/g, '/').split('/').filter(Boolean).pop() || projectId
+  );
+}
+
+function getMemoryUpdatedLabel(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Unknown';
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function SkillsSettingsPanel() {
+  const [skills, setSkills] = useState<SkillRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busySkillId, setBusySkillId] = useState('');
+  const [error, setError] = useState('');
+
+  async function loadSkills() {
+    setError('');
+    try {
+      setSkills(await window.chanakya.skills.list());
+    } catch (loadError) {
+      setError(getErrorMessage(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadSkills();
+  }, []);
+
+  async function installSkill() {
+    setError('');
+    try {
+      const skill = await window.chanakya.skills.install();
+      if (skill) {
+        setSkills((current) =>
+          [...current, skill].sort((a, b) => a.name.localeCompare(b.name)),
+        );
+      }
+    } catch (installError) {
+      setError(getErrorMessage(installError));
+    }
+  }
+
+  async function toggleSkill(skill: SkillRecord) {
+    setBusySkillId(skill.id);
+    setError('');
+    try {
+      const updated = await window.chanakya.skills.setEnabled(
+        skill.id,
+        !skill.enabled,
+      );
+      setSkills((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (toggleError) {
+      setError(getErrorMessage(toggleError));
+    } finally {
+      setBusySkillId('');
+    }
+  }
+
+  async function uninstallSkill(skill: SkillRecord) {
+    if (skill.source === 'builtin') return;
+    if (!window.confirm(`Uninstall "${skill.name}"?`)) return;
+    setBusySkillId(skill.id);
+    setError('');
+    try {
+      await window.chanakya.skills.uninstall(skill.id);
+      setSkills((current) => current.filter((item) => item.id !== skill.id));
+    } catch (uninstallError) {
+      setError(getErrorMessage(uninstallError));
+    } finally {
+      setBusySkillId('');
+    }
+  }
+
+  return (
+    <section className="settings-section skills-settings">
+      <div className="settings-intro">
+        <div>
+          <h2>Installed skills</h2>
+          <p>
+            Extend Chanakya with built-in skills or install a skill package from
+            your device.
+          </p>
+        </div>
+        <button
+          className="provider-connect add-provider"
+          onClick={() => void installSkill()}
+        >
+          <Plus size={14} /> Add local skill
+        </button>
+      </div>
+      {error && <div className="settings-error">{error}</div>}
+      {loading ? (
+        <div className="settings-loading">Loading skills…</div>
+      ) : skills.length ? (
+        <div className="skills-list">
+          {skills.map((skill) => (
+            <article className="skill-card" key={skill.id}>
+              <span className="skill-icon">
+                <Zap size={17} />
+              </span>
+              <div className="skill-copy">
+                <div className="skill-title">
+                  <strong>{skill.name}</strong>
+                  <span>
+                    {skill.source === 'builtin' ? 'Built in' : 'Installed'}
+                  </span>
+                </div>
+                <p>{skill.description}</p>
+                {skill.validationStatus !== 'valid' && (
+                  <small className="skill-warning">
+                    Package {skill.validationStatus}; review before enabling.
+                  </small>
+                )}
+              </div>
+              <button
+                className={`settings-switch${skill.enabled ? ' enabled' : ''}`}
+                role="switch"
+                aria-checked={skill.enabled}
+                aria-label={`${skill.enabled ? 'Disable' : 'Enable'} ${skill.name}`}
+                disabled={
+                  busySkillId === skill.id ||
+                  (skill.validationStatus !== 'valid' && !skill.enabled)
+                }
+                onClick={() => void toggleSkill(skill)}
+              >
+                <span />
+              </button>
+              {skill.source !== 'builtin' && (
+                <button
+                  className="icon-button skill-remove"
+                  aria-label={`Uninstall ${skill.name}`}
+                  disabled={busySkillId === skill.id}
+                  onClick={() => void uninstallSkill(skill)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="provider-empty">
+          <Grid2X2 size={18} />
+          <strong>No skills installed</strong>
+          <span>Add a skill package from your device to get started.</span>
         </div>
       )}
     </section>
