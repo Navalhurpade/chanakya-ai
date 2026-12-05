@@ -1,0 +1,230 @@
+# Chanakya AI
+
+Chanakya AI is a desktop AI assistant built with Electron, React, and TypeScript. It provides an Ask mode for read-only questions and an Agent mode for completing tasks with tools, local file access, terminal commands, web search, and web-page scraping.
+
+## Current capabilities
+
+### Chat modes
+
+- **Ask mode** - answers questions and can inspect files or use the internet, but cannot modify files or run shell commands.
+- **Agent mode** - can investigate, plan, call tools, modify project files, run commands, verify results, and continue until the task is complete.
+- **Structured clarification** - the assistant can pause and ask one or more single-choice, multiple-choice, text, or yes/no questions.
+- **Streaming responses** - assistant text, reasoning segments, model metadata, agent stages, and tool activity are updated in real time.
+- **Run cancellation** - active generations and pending tool interactions can be cancelled.
+
+### AI providers
+
+Configure and switch between:
+
+- Google Generative AI
+- Groq
+- OpenRouter
+- OpenAI
+- Anthropic
+- OpenAI-compatible custom providers
+
+Provider credentials and custom headers are stored in Electron's encrypted OS-backed user data directory. API keys and headers are not exposed to the renderer settings view.
+
+### Tool and permission controls
+
+Per-conversation permission modes are available:
+
+- **Ask before actions** - action tools require inline approval.
+- **Allow in conversation** - action tools can run for that conversation without repeated approvals.
+- **Read-only** - terminal, file-editing, and file-writing tools are disabled.
+
+Available tools include:
+
+- `get_environment` - reports the operating system, architecture, shell, and working directory.
+- `list_files` - lists directories with bounded depth and entry count.
+- `read_file` - reads numbered line ranges from a file.
+- `edit_file` - replaces one exact, unique source string.
+- `write_file` - creates a new file or writes a small supported configuration file.
+- `terminal` - runs shell commands in the detected PowerShell or POSIX shell.
+- `search_web` - searches a configured search endpoint.
+- `scrape_web` - extracts readable public web pages into Markdown and can crawl same-domain pages.
+- `ask_user` - requests structured clarification from the user.
+
+### Document attachments
+
+- Attach up to five files per message.
+- Supports Office documents, PDF, CSV, text, Markdown, HTML, EPUB, and TeX files.
+- Individual files are limited to 20 MB.
+- Extracted text is limited to 40,000 characters per file, with a truncation indicator.
+
+### Conversation experience
+
+- Multiple persistent conversations
+- Conversation search
+- Per-conversation provider, mode, and permission settings
+- Agent stage and step indicators
+- Tool input, output, error, and approval timelines
+- Reasoning timeline for providers that expose reasoning
+- Model and routed-provider metadata
+- Markdown and GitHub-flavored Markdown rendering
+
+### Security and execution boundaries
+
+- The renderer is isolated from Node.js and uses a context bridge.
+- Main-process IPC verifies that requests come from trusted application windows.
+- Navigation to external sites is blocked.
+- Custom provider and search endpoints are validated and may be restricted from private network addresses.
+- Public-web scraping blocks private and local network destinations.
+- Generated web and tool output is bounded.
+- Terminal commands have a 120-second default timeout and one megabyte output limit.
+- Existing source files are limited to 10 MB for `edit_file`; `write_file` is limited to 32 KB and supported configuration/new-file use cases.
+
+## How it works
+
+```text
+React renderer
+  -> preload/context bridge
+  -> Electron main process
+  -> Agent service
+  -> LangGraph/LangChain mode
+  -> AI SDK model provider
+  -> streaming events and desktop tools
+```
+
+1. The React renderer stores conversation state with Zustand and sends chat requests through IPC.
+2. The preload script exposes a validated desktop API to the renderer.
+3. The Electron main process loads the selected provider and starts one active generation.
+4. Ask mode runs through a read-only LangGraph node. Agent mode runs through an autonomous tool-calling node.
+5. The AI SDK streams text, reasoning, tool calls, tool results, and model metadata back through the agent service.
+6. Tool executions run in the main process and return bounded, validated output to the model.
+7. Approvals and clarification questions pause execution until the user responds or cancels the run.
+
+## Project structure
+
+```text
+src/
+├── ai/
+│   ├── engine.ts                 # Model streaming and mode routing
+│   ├── agent-service.ts          # Run lifecycle and event delivery
+│   ├── modes/                    # Ask and Agent graph implementations
+│   └── tools/                    # Tool schemas and definitions
+├── main/
+│   ├── main.js                   # Electron application entry point
+│   ├── chat-ipc.ts               # Chat IPC and run ownership
+│   ├── provider-ipc.ts           # Provider settings and encrypted storage
+│   ├── terminal-runtime.ts       # Persistent shell process handling
+│   ├── file-runtime.ts           # Bounded file operations
+│   └── attachment-ipc.ts         # Document selection and text extraction
+├── model-manager/
+│   └── index.ts                  # Provider SDK model construction
+├── stores/
+│   └── chat-store.ts             # Persistent renderer chat state
+├── shared/
+│   ├── chat-contracts.ts          # Chat schemas and event contracts
+│   ├── provider-contracts.ts      # Provider schemas
+│   └── tools-contracts.ts         # Tool runtime interfaces
+├── preload.ts                    # contextBridge desktop API
+└── renderer.tsx                  # React application UI
+```
+
+## Requirements
+
+- Windows, Linux, or macOS
+- Node.js and npm
+- Google Chrome or Microsoft Edge for web scraping
+- An API key/model for at least one supported provider
+- PowerShell or a POSIX shell for terminal tools
+
+For web search, configure a compatible HTTP search endpoint in the application settings.
+
+## Getting started
+
+1. Install dependencies:
+
+```bash
+npm install
+```
+
+2. Start the Electron application:
+
+```bash
+npm start
+```
+
+3. Open **Settings** in the app.
+4. Add an AI provider, API key, and model name.
+5. Optionally add and enable a web search endpoint.
+6. Start a new conversation and choose Ask or Agent mode.
+
+### Optional environment configuration
+
+The app loads `.env` from the project directory when running in development. LangSmith tracing is supported through the standard LangSmith environment variables, including:
+
+- `LANGSMITH_TRACING`
+- `LANGSMITH_ENDPOINT`
+- `LANGSMITH_API_KEY`
+- `LANGSMITH_AGENT_ID`
+- `LANGSMITH_AGENT_ENVIRONMENT`
+
+Use these values only in your local ignored `.env` file. Do not commit API keys or credentials.
+
+## Development commands
+
+```bash
+npm start          # Run the Electron app in development mode
+npm run typecheck  # Run the TypeScript compiler without emitting files
+npm run lint       # Run oxlint and formatting checks
+npm run lint:fix   # Apply lint fixes and formatting
+npm run package    # Package the app
+npm run make       # Build platform installers/packages
+npm run release    # Publish a release
+```
+
+Electron Forge can generate:
+
+- Windows Squirrel packages
+- macOS ZIP packages
+- Linux Debian packages
+- Linux RPM packages
+
+## Search endpoint contract
+
+The configured search provider receives an HTTP `POST` request with JSON shaped like:
+
+```json
+{
+  "query": "example query",
+  "max_results": 5,
+  "topic": "general",
+  "include_answer": true
+}
+```
+
+The endpoint should return:
+
+```json
+{
+  "query": "example query",
+  "answer": "Optional summarized answer",
+  "provider": "Optional provider name",
+  "engine": "Optional engine name",
+  "results": [
+    {
+      "title": "Result title",
+      "url": "https://example.com/",
+      "content": "Relevant text",
+      "score": 1
+    }
+  ]
+}
+```
+
+The app limits search responses to 1 MB and returns at most 10 requested results.
+
+## Known limitations
+
+- Web scraping requires an installed Chrome or Edge browser channel.
+- Internet tools are disabled until the Internet toggle and a configured search provider are available.
+- Ask mode prevents mutations and shell execution even if the model requests them.
+- Agent mode is intentionally bounded by tool policies, output limits, and cancellation controls.
+- Conversation state is stored in the renderer while provider credentials use separate encrypted main-process storage.
+- No automated test suite is currently included in the repository.
+
+## License
+
+MIT
