@@ -10,20 +10,19 @@ import {
   Globe,
   Grid2X2,
   KeyRound,
-  Lightbulb,
   LockKeyhole,
   MessageCircle,
+  Minus,
   MoreHorizontal,
   Moon,
   Paperclip,
   Palette,
-  PanelLeft,
+  PanelRight,
   Pencil,
   Plus,
   Search,
   Send,
   Settings,
-  Shield,
   Square,
   Sparkles,
   Sun,
@@ -37,6 +36,8 @@ import {
   CheckCircle,
   AlertCircle,
   Play,
+  Copy,
+  Download,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -51,32 +52,19 @@ import {
 import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type {
-  Provider,
-  ProviderKind,
-  ProviderSettings,
-  SaveProviderInput,
-} from './shared/provider-contracts';
-import {
-  MAX_ATTACHMENTS_PER_MESSAGE,
-  type AttachedFile,
-} from './shared/attachment-contracts';
-import type {
-  SaveSearchProviderInput,
-  SearchProviderSettings,
-} from './shared/search-provider-contracts';
-import type {
-  MemoryListInput,
-  MemoryRecord,
-  MemoryType,
-} from './shared/memory-contracts';
+import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
+import { MAX_ATTACHMENTS_PER_MESSAGE, type AttachedFile } from './shared/attachment-contracts';
+import type { SaveSearchProviderInput, SearchProviderSettings } from './shared/search-provider-contracts';
+import type { MemoryListInput, MemoryRecord, MemoryType } from './shared/memory-contracts';
 import {
   areUserQuestionAnswersValid,
+  AGENT_MODE_SUGGESTION_QUESTION_ID,
   NODES,
   type AgentStage,
   type AgentEvent,
   type ChatMode,
   type ChatPromptMessage,
+  type ToolActivity,
   type ToolPermissionMode,
   type ToolApprovalRequest,
   type UserQuestion,
@@ -88,6 +76,10 @@ import type { TerminalApprovalRequest } from './shared/terminal-contracts';
 import type { ChatMessage } from './stores/chat-store';
 import { useChatStore } from './stores/chat-store';
 import type { SkillRecord } from './shared/skill-contracts';
+import {
+  generatedFileInputSchema,
+  type GeneratedFileInput,
+} from './shared/generated-file-contracts';
 import './index.css';
 
 type SettingsTab = 'appearance' | 'providers' | 'memory' | 'skills';
@@ -115,6 +107,11 @@ type ActiveChatRun = {
 type PendingApproval =
   | { source: 'terminal'; request: TerminalApprovalRequest }
   | { source: 'chat'; request: ToolApprovalRequest };
+type PendingAgentContinuation = {
+  runId: string;
+  conversationId: string;
+  ready: boolean;
+};
 type ApprovalPreview =
   | { kind: 'command'; command: string; workingDirectory?: string }
   | { kind: 'edit'; path: string; before: string; after: string }
@@ -204,19 +201,11 @@ function getThemeAccent(color: string, theme: 'dark' | 'light'): string {
     values
       .map((value) => {
         const channel = value / 255;
-        return channel <= 0.04045
-          ? channel / 12.92
-          : ((channel + 0.055) / 1.055) ** 2.4;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
       })
-      .reduce(
-        (total, channel, index) =>
-          total + channel * [0.2126, 0.7152, 0.0722][index],
-        0,
-      );
+      .reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
   const contrast = (values: number[]) => {
-    const [lighter, darker] = [luminance(values), luminance(background)].sort(
-      (a, b) => b - a,
-    );
+    const [lighter, darker] = [luminance(values), luminance(background)].sort((a, b) => b - a);
     return (lighter + 0.05) / (darker + 0.05);
   };
   if (contrast(rgb) >= 4.5) return color;
@@ -226,9 +215,7 @@ function getThemeAccent(color: string, theme: 'dark' | 'light'): string {
   let high = 1;
   for (let iteration = 0; iteration < 20; iteration += 1) {
     const mix = (low + high) / 2;
-    const candidate = rgb.map((channel) =>
-      Math.round(channel + (target - channel) * mix),
-    );
+    const candidate = rgb.map((channel) => Math.round(channel + (target - channel) * mix));
     if (contrast(candidate) >= 4.5) high = mix;
     else low = mix;
   }
@@ -241,17 +228,10 @@ function getThemeAccent(color: string, theme: 'dark' | 'light'): string {
     .join('')}`;
 }
 
-function getConversationTitle(
-  conversation: { messages: ChatMessage[] } | undefined,
-) {
-  const firstUserMessage = conversation?.messages.find(
-    (message) => message.role === 'user',
-  );
+function getConversationTitle(conversation: { messages: ChatMessage[] } | undefined) {
+  const firstUserMessage = conversation?.messages.find((message) => message.role === 'user');
   if (!firstUserMessage) return 'New conversation';
-  const title =
-    firstUserMessage.content ||
-    firstUserMessage.attachments?.map((file) => file.name).join(', ') ||
-    '';
+  const title = firstUserMessage.content || firstUserMessage.attachments?.map((file) => file.name).join(', ') || '';
   if (!title) return 'New conversation';
   return title.length > 34 ? `${title.slice(0, 34).trim()}…` : title;
 }
@@ -260,9 +240,7 @@ function App() {
   const conversations = useChatStore((state) => state.conversations);
   const deleteConversation = useChatStore((state) => state.deleteConversation);
   const activeId = useChatStore((state) => state.activeId);
-  const startNewConversation = useChatStore(
-    (state) => state.startNewConversation,
-  );
+  const startNewConversation = useChatStore((state) => state.startNewConversation);
   const selectConversation = useChatStore((state) => state.selectConversation);
   const submitMessage = useChatStore((state) => state.submitMessage);
   const [searchTerm, setSearchTerm] = useState('');
@@ -270,39 +248,34 @@ function App() {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   const [internetEnabled, setInternetEnabled] = useState(false);
-  const [draftPermissionMode, setDraftPermissionMode] =
-    useState<ToolPermissionMode>('ask');
+  const [draftPermissionMode, setDraftPermissionMode] = useState<ToolPermissionMode>('ask');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
-  const [providerSettings, setProviderSettings] = useState<ProviderSettings>(
-    initialProviderSettings,
-  );
+  const [windowMaximized, setWindowMaximized] = useState(false);
+  const [runMonitorOpen, setRunMonitorOpen] = useState(true);
+  const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
   const [searchProviderSettings, setSearchProviderSettings] =
     useState<SearchProviderSettings>(initialSearchProviderSettings);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>('ask');
   const [toast, setToast] = useState('');
   const [activeRun, setActiveRun] = useState<ActiveChatRun | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
-  const [pendingUserQuestion, setPendingUserQuestion] =
-    useState<UserQuestionRequest | null>(null);
-  const [userQuestionAnswers, setUserQuestionAnswers] = useState<
-    Record<string, UserQuestionAnswerValue>
-  >({});
+  const [pendingUserQuestion, setPendingUserQuestion] = useState<UserQuestionRequest | null>(null);
+  const [userQuestionAnswers, setUserQuestionAnswers] = useState<Record<string, UserQuestionAnswerValue>>({});
   const [userQuestionError, setUserQuestionError] = useState('');
   const [userQuestionSubmitting, setUserQuestionSubmitting] = useState(false);
+  const [pendingAgentContinuation, setPendingAgentContinuation] =
+    useState<PendingAgentContinuation | null>(null);
   const pendingApproval = approvalQueue[0] ?? null;
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('chanakya-theme') === 'light' ? 'light' : 'dark',
   );
-  const [reduceMotion, setReduceMotion] = useState(
-    () => localStorage.getItem('chanakya-reduce-motion') === 'true',
-  );
+  const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('chanakya-reduce-motion') === 'true');
   const [accentColor, setAccentColor] = useState(() => {
     const savedAccent = localStorage.getItem('chanakya-accent');
     return isHexColor(savedAccent) ? savedAccent : DEFAULT_ACCENT;
@@ -326,45 +299,83 @@ function App() {
     }
   }, [theme, accentColor, reduceMotion]);
 
-  const approvalPreview = pendingApproval
-    ? getApprovalPreview(pendingApproval)
-    : null;
+  useEffect(() => {
+    const unsubscribe = window.chanakya.windowControls.onMaximizeChange(setWindowMaximized);
+    void window.chanakya.windowControls
+      .isMaximized()
+      .then(setWindowMaximized)
+      .catch((error: unknown) => setToast(getErrorMessage(error)));
+    return unsubscribe;
+  }, []);
+
+  const approvalPreview = pendingApproval ? getApprovalPreview(pendingApproval) : null;
   const searchRef = useRef<HTMLInputElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const chatRef = useRef<HTMLElement>(null);
   const activeRunRef = useRef<ActiveChatRun | null>(null);
+  const pendingAgentContinuationRef =
+    useRef<PendingAgentContinuation | null>(null);
 
-  const activeConversation = conversations.find(
-    (conversation) => conversation.id === activeId,
-  );
+  const activeConversation = conversations.find((conversation) => conversation.id === activeId);
   const toolPermissionMode = activeConversation
     ? (activeConversation.toolPermissionMode ?? 'ask')
     : draftPermissionMode;
-  const selectedProviderId =
-    activeConversation?.providerId ?? providerSettings.selectedProviderId;
+  const selectedProviderId = activeConversation?.providerId ?? providerSettings.selectedProviderId;
   const selectedProvider = providerSettings.providers.find(
     (provider) => provider.id === selectedProviderId && provider.enabled,
   );
-  const searchProviderReady = Boolean(
-    searchProviderSettings.enabled && searchProviderSettings.url,
-  );
+  const searchProviderReady = Boolean(searchProviderSettings.enabled && searchProviderSettings.url);
   const visibleConversations = useMemo(
     () =>
       conversations.filter((conversation) =>
-        getConversationTitle(conversation)
-          .toLowerCase()
-          .includes(searchTerm.toLowerCase()),
+        getConversationTitle(conversation).toLowerCase().includes(searchTerm.toLowerCase()),
       ),
     [conversations, searchTerm],
   );
+  const conversationGroups = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayTimestamp = todayStart.getTime();
+    const previousWeekTimestamp = todayTimestamp - 7 * 24 * 60 * 60 * 1000;
+    const groups = [
+      { label: 'TODAY', conversations: [] as typeof visibleConversations },
+      {
+        label: 'PREVIOUS 7 DAYS',
+        conversations: [] as typeof visibleConversations,
+      },
+      { label: 'OLDER', conversations: [] as typeof visibleConversations },
+    ];
+
+    for (const conversation of visibleConversations) {
+      if (conversation.updatedAt !== undefined && conversation.updatedAt >= todayTimestamp) {
+        groups[0].conversations.push(conversation);
+      } else if (conversation.updatedAt !== undefined && conversation.updatedAt >= previousWeekTimestamp) {
+        groups[1].conversations.push(conversation);
+      } else {
+        groups[2].conversations.push(conversation);
+      }
+    }
+
+    return groups.filter((group) => group.conversations.length > 0);
+  }, [visibleConversations]);
   const hasMessages = Boolean(activeConversation?.messages.length);
   const conversationTitle = getConversationTitle(activeConversation);
+  const monitorMessage = [...(activeConversation?.messages ?? [])]
+    .reverse()
+    .find((message) => message.role === 'assistant');
+  const monitorIsRunning = activeRun?.conversationId === activeId && monitorMessage?.status === 'streaming';
 
   useEffect(() => {
     if (hasMessages && chatRef.current) {
       chatRef.current.scrollTop = chatRef.current.scrollHeight;
     }
-  }, [activeId, activeConversation?.messages, hasMessages]);
+  }, [
+    activeId,
+    activeConversation?.messages,
+    hasMessages,
+    pendingApproval,
+    pendingUserQuestion,
+  ]);
 
   useLayoutEffect(() => {
     const textarea = messageRef.current;
@@ -383,6 +394,7 @@ function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         startNewConversation();
+        setChatMode('ask');
         setDraftPermissionMode('ask');
         setPermissionMenuOpen(false);
         messageRef.current?.focus();
@@ -408,66 +420,57 @@ function App() {
       if (!run || run.runId !== event.runId) return;
       const store = useChatStore.getState();
       const clearApproval = () =>
-        setApprovalQueue((queue) =>
-          queue.filter((approval) => approval.request.runId !== event.runId),
-        );
+        setApprovalQueue((queue) => queue.filter((approval) => approval.request.runId !== event.runId));
       const clearUserQuestion = () => {
-        setPendingUserQuestion((question) =>
-          question?.runId === event.runId ? null : question,
-        );
+        setPendingUserQuestion((question) => (question?.runId === event.runId ? null : question));
         setUserQuestionAnswers({});
         setUserQuestionError('');
+      };
+      const settleAgentContinuation = (completed: boolean) => {
+        const continuation = pendingAgentContinuationRef.current;
+        if (continuation?.runId !== event.runId) return;
+        if (completed) {
+          const readyContinuation = { ...continuation, ready: true };
+          pendingAgentContinuationRef.current = readyContinuation;
+          setPendingAgentContinuation(readyContinuation);
+          return;
+        }
+        pendingAgentContinuationRef.current = null;
+        setPendingAgentContinuation(null);
+        useChatStore
+          .getState()
+          .setConversationMode(event.conversationId, 'ask');
+        if (useChatStore.getState().activeId === event.conversationId) {
+          setChatMode('ask');
+        }
+        setToast(
+          'The Ask response did not finish, so Chanakya could not continue in Agent mode.',
+        );
       };
       switch (event.type) {
         case 'message-started':
           break;
         case 'text-delta':
-          store.appendAssistantDelta(
-            event.conversationId,
-            event.assistantMessageId,
-            event.delta,
-          );
+          store.appendAssistantDelta(event.conversationId, event.assistantMessageId, event.delta);
           break;
         case 'model-info':
-          store.setAssistantModelInfo(
-            event.conversationId,
-            event.assistantMessageId,
-            event.modelInfo,
-          );
+          store.setAssistantModelInfo(event.conversationId, event.assistantMessageId, event.modelInfo);
           break;
         case 'agent-stage':
-          store.setAssistantAgentStage(
-            event.conversationId,
-            event.assistantMessageId,
-            event.stage,
-          );
+          store.setAssistantAgentStage(event.conversationId, event.assistantMessageId, event.stage);
           break;
         case 'agent-step-count':
-          store.setAssistantAgentStepCount(
-            event.conversationId,
-            event.assistantMessageId,
-            event.stepCount,
-          );
+          store.setAssistantAgentStepCount(event.conversationId, event.assistantMessageId, event.stepCount);
           break;
         case 'tool-activity':
-          store.upsertAssistantToolActivity(
-            event.conversationId,
-            event.assistantMessageId,
-            event.activity,
-          );
+          store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
           break;
         case 'reasoning-activity':
-          store.upsertAssistantReasoningSegment(
-            event.conversationId,
-            event.assistantMessageId,
-            event.activity,
-          );
+          store.upsertAssistantReasoningSegment(event.conversationId, event.assistantMessageId, event.activity);
           break;
         case 'tool-approval-requested':
           setApprovalQueue((queue) => [
-            ...queue.filter(
-              (approval) => approval.request.approvalId !== event.approvalId,
-            ),
+            ...queue.filter((approval) => approval.request.approvalId !== event.approvalId),
             { source: 'chat', request: event },
           ]);
           break;
@@ -479,31 +482,24 @@ function App() {
         case 'message-completed':
           clearApproval();
           clearUserQuestion();
-          store.completeAssistantMessage(
-            event.conversationId,
-            event.assistantMessageId,
-          );
+          store.completeAssistantMessage(event.conversationId, event.assistantMessageId);
+          settleAgentContinuation(true);
           activeRunRef.current = null;
           setActiveRun(null);
           break;
         case 'error':
           clearApproval();
           clearUserQuestion();
-          store.failAssistantMessage(
-            event.conversationId,
-            event.assistantMessageId,
-            event.message,
-          );
+          store.failAssistantMessage(event.conversationId, event.assistantMessageId, event.message);
+          settleAgentContinuation(false);
           activeRunRef.current = null;
           setActiveRun(null);
           break;
         case 'generation-cancelled':
           clearApproval();
           clearUserQuestion();
-          store.cancelAssistantMessage(
-            event.conversationId,
-            event.assistantMessageId,
-          );
+          store.cancelAssistantMessage(event.conversationId, event.assistantMessageId);
+          settleAgentContinuation(false);
           activeRunRef.current = null;
           setActiveRun(null);
           break;
@@ -540,9 +536,7 @@ function App() {
     () =>
       window.chanakya.terminal.subscribeApproval((request) =>
         setApprovalQueue((queue) => [
-          ...queue.filter(
-            (approval) => approval.request.approvalId !== request.approvalId,
-          ),
+          ...queue.filter((approval) => approval.request.approvalId !== request.approvalId),
           { source: 'terminal', request },
         ]),
       ),
@@ -569,20 +563,14 @@ function App() {
         return;
       }
       setApprovalQueue((queue) =>
-        queue.filter(
-          (approval) =>
-            approval.request.approvalId !== pendingApproval.request.approvalId,
-        ),
+        queue.filter((approval) => approval.request.approvalId !== pendingApproval.request.approvalId),
       );
     } catch (error) {
       setToast(getErrorMessage(error));
     }
   }
 
-  function setUserQuestionAnswer(
-    questionId: string,
-    value: UserQuestionAnswerValue,
-  ) {
+  function setUserQuestionAnswer(questionId: string, value: UserQuestionAnswerValue) {
     setUserQuestionAnswers((answers) => ({ ...answers, [questionId]: value }));
     setUserQuestionError('');
   }
@@ -592,19 +580,22 @@ function App() {
     const request = pendingUserQuestion;
     if (!request || userQuestionSubmitting) return;
 
-    const answers: UserQuestionAnswer[] = request.questions.flatMap(
-      (question) => {
-        const value = userQuestionAnswers[question.id];
-        return value === undefined ? [] : [{ questionId: question.id, value }];
-      },
-    );
+    const answers: UserQuestionAnswer[] = request.questions.flatMap((question) => {
+      const value = userQuestionAnswers[question.id];
+      return value === undefined ? [] : [{ questionId: question.id, value }];
+    });
     if (!areUserQuestionAnswersValid(request.questions, answers)) {
-      setUserQuestionError(
-        'Please answer each required question before continuing.',
-      );
+      setUserQuestionError('Please answer each required question before continuing.');
       return;
     }
 
+    await submitUserQuestionResponse(request, answers);
+  }
+
+  async function submitUserQuestionResponse(
+    request: UserQuestionRequest,
+    answers: UserQuestionAnswer[],
+  ): Promise<boolean> {
     setUserQuestionSubmitting(true);
     try {
       const accepted = await window.chanakya.chat.answerUserQuestions({
@@ -614,17 +605,63 @@ function App() {
       });
       if (!accepted) {
         setUserQuestionError('This question request is no longer active.');
-        return;
+        return false;
       }
-      setPendingUserQuestion((current) =>
-        current?.requestId === request.requestId ? null : current,
-      );
+      setPendingUserQuestion((current) => (current?.requestId === request.requestId ? null : current));
       setUserQuestionAnswers({});
       setUserQuestionError('');
+      return true;
     } catch (error) {
       setUserQuestionError(getErrorMessage(error));
+      return false;
     } finally {
       setUserQuestionSubmitting(false);
+    }
+  }
+
+  async function decideAgentModeSuggestion(
+    decision: 'continue-in-agent' | 'stay-in-ask',
+  ) {
+    const request = pendingUserQuestion;
+    const question = request?.questions.find(
+      (item) => item.id === AGENT_MODE_SUGGESTION_QUESTION_ID,
+    );
+    if (
+      !request ||
+      question?.type !== 'single-choice' ||
+      userQuestionSubmitting
+    ) {
+      return;
+    }
+
+    if (decision === 'continue-in-agent') {
+      const continuation = {
+        runId: request.runId,
+        conversationId: request.conversationId,
+        ready: false,
+      };
+      pendingAgentContinuationRef.current = continuation;
+      setPendingAgentContinuation(continuation);
+    }
+
+    const answered = await submitUserQuestionResponse(request, [
+      { questionId: question.id, value: decision },
+    ]);
+    if (!answered) {
+      if (
+        pendingAgentContinuationRef.current?.runId === request.runId
+      ) {
+        pendingAgentContinuationRef.current = null;
+        setPendingAgentContinuation(null);
+      }
+      return;
+    }
+
+    if (
+      decision === 'continue-in-agent' &&
+      pendingAgentContinuationRef.current?.runId === request.runId
+    ) {
+      selectChatMode('agent');
     }
   }
 
@@ -635,6 +672,13 @@ function App() {
       setDraftPermissionMode(mode);
     }
     setPermissionMenuOpen(false);
+  }
+
+  function selectChatMode(mode: ChatMode) {
+    setChatMode(mode);
+    if (activeId && activeConversation) {
+      useChatStore.getState().setConversationMode(activeId, mode);
+    }
   }
 
   async function showSettings() {
@@ -655,14 +699,36 @@ function App() {
     }
   }
 
+  async function minimizeWindow() {
+    try {
+      await window.chanakya.windowControls.minimize();
+    } catch (error) {
+      setToast(getErrorMessage(error));
+    }
+  }
+
+  async function toggleWindowMaximize() {
+    try {
+      setWindowMaximized(await window.chanakya.windowControls.toggleMaximize());
+    } catch (error) {
+      setToast(getErrorMessage(error));
+    }
+  }
+
+  async function closeWindow() {
+    try {
+      await window.chanakya.windowControls.close();
+    } catch (error) {
+      setToast(getErrorMessage(error));
+    }
+  }
+
   async function chooseProvider(providerId: string | null) {
     try {
       const settings = await window.chanakya.providers.select(providerId);
       setProviderSettings(settings);
       if (activeId && providerId) {
-        const provider = settings.providers.find(
-          (item) => item.id === providerId,
-        );
+        const provider = settings.providers.find((item) => item.id === providerId);
         if (provider) {
           useChatStore.getState().setConversationProvider(activeId, provider);
         }
@@ -675,21 +741,27 @@ function App() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current)
-      return;
+    if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current) return;
     const messageAttachments = attachedFiles;
-    const submitted = submitMessage(
-      input,
-      selectedProvider
-        ? { id: selectedProvider.id, model: selectedProvider.model }
-        : null,
-      messageAttachments,
-      toolPermissionMode,
-      chatMode,
-    );
+    const messageContent = input;
     setInput('');
     setAttachedFiles([]);
     if (messageRef.current) messageRef.current.style.height = 'auto';
+    await runChatMessage(messageContent, messageAttachments, chatMode);
+  }
+
+  async function runChatMessage(
+    content: string,
+    messageAttachments: AttachedFile[],
+    mode: ChatMode,
+  ) {
+    const submitted = submitMessage(
+      content,
+      selectedProvider ? { id: selectedProvider.id, model: selectedProvider.model } : null,
+      messageAttachments,
+      toolPermissionMode,
+      mode,
+    );
     if (!submitted || !selectedProvider) return;
 
     const run: ActiveChatRun = {
@@ -700,9 +772,7 @@ function App() {
     activeRunRef.current = run;
     setActiveRun(run);
     try {
-      const conversation = useChatStore
-        .getState()
-        .conversations.find((item) => item.id === submitted.conversationId);
+      const conversation = useChatStore.getState().conversations.find((item) => item.id === submitted.conversationId);
       const messages =
         conversation?.messages
           .filter(
@@ -711,34 +781,25 @@ function App() {
               (message.role === 'user' || message.role === 'assistant') &&
               message.status !== 'error' &&
               message.status !== 'cancelled' &&
-              (message.content.length > 0 ||
-                Boolean(message.attachments?.length)),
+              (message.content.length > 0 || Boolean(message.attachments?.length)),
           )
           .map(
             (message): ChatPromptMessage => ({
               role: message.role === 'user' ? 'user' : 'assistant',
               content: message.content,
-              ...(message.attachments?.length
-                ? { attachments: message.attachments }
-                : {}),
+              ...(message.attachments?.length ? { attachments: message.attachments } : {}),
             }),
           ) ?? [];
       await window.chanakya.chat.sendMessage({
         ...run,
-        mode: chatMode,
+        mode,
         providerId: selectedProvider.id,
         internetEnabled,
         toolPermissionMode,
         messages,
       });
     } catch (error) {
-      useChatStore
-        .getState()
-        .failAssistantMessage(
-          run.conversationId,
-          run.assistantMessageId,
-          getErrorMessage(error),
-        );
+      useChatStore.getState().failAssistantMessage(run.conversationId, run.assistantMessageId, getErrorMessage(error));
       if (activeRunRef.current?.runId === run.runId) {
         activeRunRef.current = null;
         setActiveRun(null);
@@ -746,20 +807,61 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    if (
+      !pendingAgentContinuation?.ready ||
+      activeRun ||
+      activeRunRef.current
+    ) {
+      return;
+    }
+
+    if (activeId !== pendingAgentContinuation.conversationId) {
+      selectConversation(pendingAgentContinuation.conversationId);
+      return;
+    }
+
+    if (!activeConversation || !selectedProvider) {
+      pendingAgentContinuationRef.current = null;
+      setPendingAgentContinuation(null);
+      useChatStore
+        .getState()
+        .setConversationMode(pendingAgentContinuation.conversationId, 'ask');
+      setChatMode('ask');
+      setToast(
+        'Choose an available model to continue this task in Agent mode.',
+      );
+      return;
+    }
+
+    pendingAgentContinuationRef.current = null;
+    setPendingAgentContinuation(null);
+    selectChatMode('agent');
+    void runChatMessage(
+      'Continue this task in Agent mode.',
+      [],
+      'agent',
+    );
+  }, [
+    activeConversation,
+    activeId,
+    activeRun,
+    pendingAgentContinuation,
+    runChatMessage,
+    selectChatMode,
+    selectConversation,
+    selectedProvider,
+  ]);
+
   async function selectAttachments() {
     setAttachmentsLoading(true);
     try {
       const selected = await window.chanakya.attachments.pickFiles();
       const remaining = MAX_ATTACHMENTS_PER_MESSAGE - attachedFiles.length;
       if (selected.length > remaining) {
-        setToast(
-          `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files to a message.`,
-        );
+        setToast(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files to a message.`);
       }
-      setAttachedFiles((current) => [
-        ...current,
-        ...selected.slice(0, Math.max(remaining, 0)),
-      ]);
+      setAttachedFiles((current) => [...current, ...selected.slice(0, Math.max(remaining, 0))]);
     } catch (error) {
       setToast(getErrorMessage(error));
     } finally {
@@ -793,27 +895,60 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-row">
+    <div className={`app-shell${runMonitorOpen ? '' : ' monitor-closed'}`}>
+      <header className="app-titlebar">
+        <div className="titlebar-brand">
           <div className="brand-mark">
             <Sparkles size={18} strokeWidth={2} />
           </div>
-          <span className="brand-name">
-            chanakya<span className="brand-period">.</span>
-          </span>
-          <button
-            className="icon-button sidebar-collapse"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-          >
-            <PanelLeft size={16} />
-          </button>
+          <span className="brand-name">Chanakya AI</span>
+          <span className="titlebar-divider">/</span>
+          <span className="titlebar-workspace">Workspace</span>
         </div>
+        <div className="titlebar-actions">
+          {/* <span className="workspace-badge">
+            <span className="state-dot" />
+            Local workspace
+          </span> */}
+          <button
+            type="button"
+            className="titlebar-theme-toggle"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
+            <span>{theme === 'dark' ? 'Dark' : 'Light'}</span>
+          </button>
+          <div className="window-controls" role="group" aria-label="Window controls">
+            <button type="button" aria-label="Minimize window" title="Minimize" onClick={() => void minimizeWindow()}>
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label={windowMaximized ? 'Restore window' : 'Maximize window'}
+              title={windowMaximized ? 'Restore' : 'Maximize'}
+              onClick={() => void toggleWindowMaximize()}
+            >
+              {windowMaximized ? <Copy size={12} /> : <Square size={12} />}
+            </button>
+            <button
+              type="button"
+              className="window-close"
+              aria-label="Close window"
+              title="Close"
+              onClick={() => void closeWindow()}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      </header>
+      <aside className="sidebar">
         <button
           className="new-chat-button"
           onClick={() => {
             startNewConversation();
+            setChatMode('ask');
             setDraftPermissionMode('ask');
             setPermissionMenuOpen(false);
             messageRef.current?.focus();
@@ -835,29 +970,34 @@ function App() {
           <kbd>⌘ F</kbd>
         </label>
         <div className="history-area">
-          <div className="section-label">YOUR SPACE</div>
-          <div className="history-list">
-            {visibleConversations.map((conversation) => (
-              <button
-                className={`history-item${conversation.id === activeId ? ' active' : ''}`}
-                key={conversation.id}
-                onClick={() => selectConversation(conversation.id)}
-              >
-                <MessageCircle size={15} />
-                <span>{getConversationTitle(conversation)}</span>
-                <MoreHorizontal
-                  className="history-more"
-                  size={17}
-                  onClick={() => handleDeleteChat(conversation.id)}
-                />
-              </button>
-            ))}
-          </div>
+          {conversationGroups.map((group) => (
+            <section className="history-group" key={group.label}>
+              <div className="section-label">{group.label}</div>
+              <div className="history-list">
+                {group.conversations.map((conversation) => (
+                  <button
+                    className={`history-item${conversation.id === activeId ? ' active' : ''}`}
+                    key={conversation.id}
+                    onClick={() => {
+                      selectConversation(conversation.id);
+                      setChatMode(conversation.mode ?? 'ask');
+                    }}
+                  >
+                    <MessageCircle size={15} />
+                    <span>{getConversationTitle(conversation)}</span>
+                    <MoreHorizontal
+                      className="history-more"
+                      size={17}
+                      onClick={() => handleDeleteChat(conversation.id)}
+                    />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
           {visibleConversations.length === 0 && (
             <div className="history-empty">
-              {searchTerm
-                ? 'No conversations found.'
-                : 'Your conversations will appear here.'}
+              {searchTerm ? 'No conversations found.' : 'Your conversations will appear here.'}
             </div>
           )}
         </div>
@@ -877,10 +1017,7 @@ function App() {
               <strong>My workspace</strong>
               <span>Local account</span>
             </div>
-            <button
-              className="icon-button profile-menu"
-              aria-label="Workspace menu"
-            >
+            <button className="icon-button profile-menu" aria-label="Workspace menu">
               <MoreHorizontal size={17} />
             </button>
           </div>
@@ -895,29 +1032,103 @@ function App() {
             <strong>{conversationTitle}</strong>
           </div>
           <div className="topbar-right">
-            <div className="connection-state">
-              <span className="state-dot" />
-              <span>
-                {selectedProvider
-                  ? `Using ${selectedProvider.name}`
-                  : 'No model selected'}
-              </span>
+            <div className="permission-control">
+              <button
+                className={`permission-trigger${toolPermissionMode === 'read-only' ? ' read-only' : ''}`}
+                onClick={() => {
+                  setPermissionMenuOpen((open) => !open);
+                  setModelMenuOpen(false);
+                }}
+                aria-haspopup="dialog"
+                aria-expanded={permissionMenuOpen}
+                aria-label="Conversation permissions"
+                title="Choose which actions the agent can take"
+              >
+                {toolPermissionMode === 'read-only' ? <Eye size={14} /> : <LockKeyhole size={14} />}
+                <span>
+                  {toolPermissionMode === 'allow-conversation'
+                    ? 'Allow in conversation'
+                    : toolPermissionMode === 'read-only'
+                      ? 'Read-only'
+                      : 'Ask before actions'}
+                </span>
+                <ChevronDown size={13} />
+              </button>
+              {permissionMenuOpen && (
+                <section className="permission-popover" role="dialog" aria-label="Conversation settings">
+                  <div className="permission-popover-header">
+                    <strong>Conversation settings</strong>
+                    <button
+                      type="button"
+                      className="permission-close"
+                      aria-label="Close conversation settings"
+                      onClick={() => setPermissionMenuOpen(false)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <span className="permission-popover-label">PERMISSION MODE</span>
+                  <button
+                    type="button"
+                    className={`permission-choice${toolPermissionMode === 'ask' ? ' active' : ''}`}
+                    aria-pressed={toolPermissionMode === 'ask'}
+                    onClick={() => selectToolPermissionMode('ask')}
+                  >
+                    <span className="permission-choice-title">
+                      <span className="permission-radio" />
+                      Ask before actions
+                    </span>
+                    <small>Approve shell commands and file changes individually.</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`permission-choice${toolPermissionMode === 'allow-conversation' ? ' active' : ''}`}
+                    aria-pressed={toolPermissionMode === 'allow-conversation'}
+                    onClick={() => selectToolPermissionMode('allow-conversation')}
+                  >
+                    <span className="permission-choice-title">
+                      <span className="permission-radio" />
+                      Allow in conversation
+                    </span>
+                    <small>Let Agent act without asking in this thread.</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`permission-choice${toolPermissionMode === 'read-only' ? ' active' : ''}`}
+                    aria-pressed={toolPermissionMode === 'read-only'}
+                    onClick={() => selectToolPermissionMode('read-only')}
+                  >
+                    <span className="permission-choice-title">
+                      <span className="permission-radio" />
+                      Read-only
+                    </span>
+                    <small>Inspect files and use the web. Never write or run commands.</small>
+                  </button>
+                  <span className="permission-popover-label model-routing-label">MODEL ROUTING</span>
+                  <button
+                    type="button"
+                    className="model-routing-link"
+                    onClick={() => {
+                      setPermissionMenuOpen(false);
+                      setSettingsTab('providers');
+                      void showSettings();
+                    }}
+                  >
+                    {selectedProvider ? `${selectedProvider.name} / ${selectedProvider.model}` : 'Choose a model'}
+                    <ArrowUpRight size={13} />
+                  </button>
+                </section>
+              )}
             </div>
             <button
-              className="topbar-settings theme-toggle"
-              onClick={toggleTheme}
-              title={
-                theme === 'dark'
-                  ? 'Switch to light mode'
-                  : 'Switch to dark mode'
-              }
+              type="button"
+              className="topbar-panel-toggle"
+              aria-label={runMonitorOpen ? 'Hide run monitor' : 'Show run monitor'}
+              aria-pressed={runMonitorOpen}
+              title={runMonitorOpen ? 'Hide run monitor' : 'Show run monitor'}
+              onClick={() => setRunMonitorOpen((open) => !open)}
             >
-              {theme === 'dark' ? <Lightbulb size={16} /> : <Sun size={16} />}
-              <span>Theme</span>
-            </button>
-            <button className="topbar-settings" onClick={showSettings}>
-              <Settings size={16} />
-              <span>Settings</span>
+              <PanelRight size={16} />
             </button>
           </div>
         </header>
@@ -937,6 +1148,23 @@ function App() {
                   key={message.id ?? `${activeId}-${index}`}
                   message={message}
                   onOpenSettings={showSettings}
+                  approval={
+                    pendingApproval?.source === 'chat' && pendingApproval.request.assistantMessageId === message.id
+                      ? pendingApproval
+                      : undefined
+                  }
+                  onApprovalDecision={decideToolApproval}
+                  userQuestion={
+                    pendingUserQuestion && pendingUserQuestion.assistantMessageId === message.id
+                      ? pendingUserQuestion
+                      : undefined
+                  }
+                  userQuestionAnswers={userQuestionAnswers}
+                  userQuestionError={userQuestionError}
+                  userQuestionSubmitting={userQuestionSubmitting}
+                  onUserQuestionAnswer={setUserQuestionAnswer}
+                  onUserQuestionSubmit={submitUserQuestionAnswers}
+                  onAgentModeSuggestionDecision={decideAgentModeSuggestion}
                 />
               ))}
             </div>
@@ -956,11 +1184,7 @@ function App() {
             {(attachedFiles.length > 0 || attachmentsLoading) && (
               <div className="pending-attachments" aria-live="polite">
                 {attachedFiles.map((file, index) => (
-                  <span
-                    className="attachment-chip"
-                    key={`${file.name}-${index}`}
-                    title={file.name}
-                  >
+                  <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
                     <Paperclip size={12} />
                     <span>
                       {file.name}
@@ -970,178 +1194,49 @@ function App() {
                       type="button"
                       aria-label={`Remove ${file.name}`}
                       onClick={() =>
-                        setAttachedFiles((current) =>
-                          current.filter((_, fileIndex) => fileIndex !== index),
-                        )
+                        setAttachedFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))
                       }
                     >
                       <X size={12} />
                     </button>
                   </span>
                 ))}
-                {attachmentsLoading && (
-                  <span className="attachment-processing">
-                    Processing documents…
-                  </span>
-                )}
+                {attachmentsLoading && <span className="attachment-processing">Processing documents…</span>}
               </div>
             )}
-            {pendingApproval && (
-              <section
-                className="composer-approval"
-                role="region"
-                aria-label="Action approval"
-                aria-live="polite"
-              >
-                <div className="approval-intro">
-                  <span className="approval-icon" aria-hidden="true">
-                    <Shield size={16} />
-                  </span>
-                  <div>
-                    <strong>{getApprovalHeading(pendingApproval)}</strong>
-                    <p>{getApprovalDescription(pendingApproval)}</p>
-                  </div>
-                </div>
-                {approvalPreview && (
-                  <ApprovalPreviewContent preview={approvalPreview} />
-                )}
-                <div className="composer-approval-actions">
-                  <button
-                    type="button"
-                    className="approval-deny"
-                    onClick={() => void decideToolApproval('deny')}
-                  >
-                    Not now
-                  </button>
-                  <button
-                    type="button"
-                    className="approval-approve"
-                    onClick={() => void decideToolApproval('approve')}
-                  >
-                    Allow once
-                  </button>
-                </div>
-              </section>
+            {pendingApproval?.source === 'terminal' && approvalPreview && (
+              <ToolApprovalCard approval={pendingApproval} preview={approvalPreview} onDecision={decideToolApproval} />
             )}
             <div className="composer-bottom">
               <div className="composer-tools">
-                <button
-                  type="button"
-                  className="mode-picker"
-                  onClick={() => {
-                    setModeMenuOpen((open) => !open);
-                    setPermissionMenuOpen(false);
-                    setModelMenuOpen(false);
-                  }}
-                  aria-haspopup="menu"
-                  aria-expanded={modeMenuOpen}
-                >
-                  <Sparkles size={13} />
-                  <span>{chatMode === 'agent' ? 'Agent' : 'Ask'}</span>
-                  <ChevronDown size={14} />
-                </button>
-                {modeMenuOpen && (
-                  <div className="mode-dropdown" role="menu">
-                    <button
-                      type="button"
-                      className={`mode-option${chatMode === NODES.ask ? ' active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={chatMode === NODES.ask}
-                      onClick={() => {
-                        setChatMode(NODES.ask);
-                        setModeMenuOpen(false);
-                      }}
-                    >
-                      <span>Ask</span>
-                      <small>Read-Only</small>
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-option${chatMode === 'agent' ? ' active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={chatMode === 'agent'}
-                      onClick={() => {
-                        setChatMode('agent');
-                        setModeMenuOpen(false);
-                      }}
-                    >
-                      <span>Agent</span>
-                      <small>Available</small>
-                    </button>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className={`permission-picker mode-picker${toolPermissionMode === 'read-only' ? ' read-only' : ''}`}
-                  onClick={() => {
-                    setPermissionMenuOpen((open) => !open);
-                    setModeMenuOpen(false);
-                    setModelMenuOpen(false);
-                  }}
-                  aria-haspopup="menu"
-                  aria-expanded={permissionMenuOpen}
-                  aria-label="Tool permissions"
-                  title="Choose which actions the agent can take"
-                >
-                  {toolPermissionMode === 'read-only' ? (
-                    <Eye size={13} />
-                  ) : (
-                    <Shield size={13} />
-                  )}
-                  <span>
-                    {toolPermissionMode === 'allow-conversation'
-                      ? 'Allow'
-                      : toolPermissionMode === 'read-only'
-                        ? 'Read-only'
-                        : 'Ask'}
-                  </span>
-                  <ChevronDown size={14} />
-                </button>
-                {permissionMenuOpen && (
-                  <div className="permission-dropdown" role="menu">
-                    <button
-                      type="button"
-                      className={`mode-option permission-option${toolPermissionMode === 'ask' ? ' active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={toolPermissionMode === 'ask'}
-                      onClick={() => selectToolPermissionMode('ask')}
-                    >
-                      <span>Ask before actions</span>
-                      <small>Approve each command or file change</small>
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-option permission-option${toolPermissionMode === 'allow-conversation' ? ' active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={toolPermissionMode === 'allow-conversation'}
-                      onClick={() =>
-                        selectToolPermissionMode('allow-conversation')
-                      }
-                    >
-                      <span>Allow for this conversation</span>
-                      <small>Skip action approvals in this chat</small>
-                    </button>
-                    <button
-                      type="button"
-                      className={`mode-option permission-option${toolPermissionMode === 'read-only' ? ' active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={toolPermissionMode === 'read-only'}
-                      onClick={() => selectToolPermissionMode('read-only')}
-                    >
-                      <span>Read-only</span>
-                      <small>Disable commands and file changes</small>
-                    </button>
-                  </div>
-                )}
+                <div className="mode-toggle" role="group" aria-label="Chat mode">
+                  <span className={`mode-toggle-indicator${chatMode === 'agent' ? ' agent' : ''}`} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={`mode-toggle-option${chatMode === NODES.ask ? ' active' : ''}`}
+                    aria-pressed={chatMode === NODES.ask}
+                    onClick={() => selectChatMode(NODES.ask)}
+                  >
+                    <MessageCircle size={13} />
+                    Ask
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-toggle-option${chatMode === 'agent' ? ' active' : ''}`}
+                    aria-pressed={chatMode === 'agent'}
+                    onClick={() => selectChatMode('agent')}
+                  >
+                    <Zap size={13} />
+                    Agent
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="composer-tool"
                   aria-label="Attach files"
                   title="Attach documents"
                   disabled={
-                    attachmentsLoading ||
-                    activeRun !== null ||
-                    attachedFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE
+                    attachmentsLoading || activeRun !== null || attachedFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE
                   }
                   onClick={() => void selectAttachments()}
                 >
@@ -1170,19 +1265,13 @@ function App() {
                   className="model-picker"
                   onClick={() => {
                     setModelMenuOpen((open) => !open);
-                    setModeMenuOpen(false);
                     setPermissionMenuOpen(false);
                   }}
                   aria-expanded={modelMenuOpen}
                 >
-                  <Circle
-                    className={`model-dot${selectedProvider ? ' selected' : ''}`}
-                    size={8}
-                  />
+                  <Circle className={`model-dot${selectedProvider ? ' selected' : ''}`} size={8} />
                   <span>
-                    {selectedProvider
-                      ? `${selectedProvider.name} · ${selectedProvider.model}`
-                      : 'No model selected'}
+                    {selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : 'No model selected'}
                   </span>
                   <ChevronDown size={14} />
                 </button>
@@ -1199,9 +1288,7 @@ function App() {
                         >
                           <span>{provider.name}</span>
                           <small>{provider.model}</small>
-                          {provider.id === selectedProviderId && (
-                            <span className="model-current">Current</span>
-                          )}
+                          {provider.id === selectedProviderId && <span className="model-current">Current</span>}
                         </button>
                       ))}
                     <button
@@ -1230,12 +1317,7 @@ function App() {
                 ) : (
                   <>
                     <span className="enter-hint">Enter to send</span>
-                    <button
-                      type="submit"
-                      className="send-button"
-                      aria-label="Send message"
-                      title="Send message"
-                    >
+                    <button type="submit" className="send-button" aria-label="Send message" title="Send message">
                       <Send size={17} />
                     </button>
                   </>
@@ -1243,12 +1325,22 @@ function App() {
               </div>
             </div>
           </form>
-          <div className="composer-caption">
-            Chanakya can make mistakes. Check important information.
-          </div>
+          <div className="composer-caption">Chanakya can make mistakes. Check important information.</div>
         </footer>
       </main>
-
+      {runMonitorOpen && (
+        <RunMonitor
+          message={monitorMessage}
+          isRunning={monitorIsRunning}
+          isPaused={monitorIsRunning && (Boolean(pendingApproval) || Boolean(pendingUserQuestion))}
+          provider={selectedProvider}
+          conversationModel={activeConversation?.model}
+          onOpenSettings={() => {
+            setSettingsTab('providers');
+            void showSettings();
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsScreen
           activeTab={settingsTab}
@@ -1272,64 +1364,6 @@ function App() {
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
       )}
-      {pendingUserQuestion && (
-        <div className="user-question-backdrop">
-          <section
-            className="user-question-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="user-question-heading"
-          >
-            <div className="user-question-header">
-              <span className="modal-kicker">A QUICK CLARIFICATION</span>
-              <h2 id="user-question-heading">
-                A few questions before I continue
-              </h2>
-              <p>
-                Answer what you can. Your answers will help me get this right.
-              </p>
-            </div>
-            <form
-              className="user-question-form"
-              onSubmit={submitUserQuestionAnswers}
-            >
-              <div className="user-question-list">
-                {pendingUserQuestion.questions.map((question) => (
-                  <UserQuestionField
-                    key={question.id}
-                    question={question}
-                    value={userQuestionAnswers[question.id]}
-                    onChange={(value) =>
-                      setUserQuestionAnswer(question.id, value)
-                    }
-                  />
-                ))}
-              </div>
-              {userQuestionError && (
-                <p className="user-question-error" role="alert">
-                  {userQuestionError}
-                </p>
-              )}
-              <div className="user-question-actions">
-                <button
-                  type="button"
-                  className="question-cancel"
-                  onClick={() => void stopGeneration()}
-                >
-                  Stop request
-                </button>
-                <button
-                  type="submit"
-                  className="question-submit"
-                  disabled={userQuestionSubmitting}
-                >
-                  {userQuestionSubmitting ? 'Sending…' : 'Submit answers'}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
       <div className={`toast${toast ? ' visible' : ''}`} role="status">
         {toast}
       </div>
@@ -1341,24 +1375,24 @@ function UserQuestionField({
   question,
   value,
   onChange,
+  showPrompt = true,
 }: {
   question: UserQuestion;
   value: UserQuestionAnswerValue | undefined;
   onChange: (value: UserQuestionAnswerValue) => void;
+  showPrompt?: boolean;
 }) {
-  const prompt = (
+  const prompt = showPrompt && (
     <legend>
       {question.prompt}
       {question.required && <span className="question-required">Required</span>}
     </legend>
   );
-  const description = question.description && (
-    <p className="question-description">{question.description}</p>
-  );
+  const description = question.description && <p className="question-description">{question.description}</p>;
 
   if (question.type === 'single-choice') {
     return (
-      <fieldset className="user-question-field">
+      <fieldset className="user-question-field" aria-label={showPrompt ? undefined : question.prompt}>
         {prompt}
         {description}
         <div className="question-options">
@@ -1382,7 +1416,7 @@ function UserQuestionField({
   if (question.type === 'multiple-choice') {
     const selected = Array.isArray(value) ? value : [];
     return (
-      <fieldset className="user-question-field">
+      <fieldset className="user-question-field" aria-label={showPrompt ? undefined : question.prompt}>
         {prompt}
         {description}
         <div className="question-options">
@@ -1409,7 +1443,7 @@ function UserQuestionField({
 
   if (question.type === 'text') {
     return (
-      <fieldset className="user-question-field">
+      <fieldset className="user-question-field" aria-label={showPrompt ? undefined : question.prompt}>
         {prompt}
         {description}
         <textarea
@@ -1425,26 +1459,16 @@ function UserQuestionField({
   }
 
   return (
-    <fieldset className="user-question-field">
+    <fieldset className="user-question-field" aria-label={showPrompt ? undefined : question.prompt}>
       {prompt}
       {description}
       <div className="question-options question-yes-no">
         <label className="question-option">
-          <input
-            type="radio"
-            name={question.id}
-            checked={value === true}
-            onChange={() => onChange(true)}
-          />
+          <input type="radio" name={question.id} checked={value === true} onChange={() => onChange(true)} />
           <span>Yes</span>
         </label>
         <label className="question-option">
-          <input
-            type="radio"
-            name={question.id}
-            checked={value === false}
-            onChange={() => onChange(false)}
-          />
+          <input type="radio" name={question.id} checked={value === false} onChange={() => onChange(false)} />
           <span>No</span>
         </label>
       </div>
@@ -1452,13 +1476,81 @@ function UserQuestionField({
   );
 }
 
-function Welcome({
-  onConnect,
-  onSuggestion,
+function getUserQuestionModeLabel(question: UserQuestion): string {
+  switch (question.type) {
+    case 'single-choice':
+      return 'CHOOSE ONE';
+    case 'multiple-choice':
+      return 'CHOOSE ANY';
+    case 'yes-no':
+      return 'YES OR NO';
+    case 'text':
+      return 'YOUR ANSWER';
+  }
+}
+
+function AskUserCard({
+  request,
+  answers,
+  error,
+  submitting,
+  onAnswer,
+  onSubmit,
 }: {
-  onConnect: () => void;
-  onSuggestion: (prompt: string) => void;
+  request: UserQuestionRequest;
+  answers: Record<string, UserQuestionAnswerValue>;
+  error: string;
+  submitting: boolean;
+  onAnswer: (questionId: string, value: UserQuestionAnswerValue) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
+  const inlineContinue = request.questions.length === 1 && request.questions[0].type !== 'text';
+  const modeLabel = request.questions.length === 1 ? getUserQuestionModeLabel(request.questions[0]) : 'A FEW QUESTIONS';
+
+  return (
+    <section className="ask-user-card" aria-label="Question from Chanakya" aria-live="polite">
+      <form className="ask-user-form" onSubmit={onSubmit}>
+        <div className="ask-user-header">
+          <MessageCircle size={14} aria-hidden="true" />
+          <strong>
+            {request.questions.length === 1 ? request.questions[0].prompt : 'A few questions before I continue'}
+          </strong>
+          <span>{modeLabel}</span>
+        </div>
+        <div className={`ask-user-fields${inlineContinue ? ' has-inline-continue' : ''}`}>
+          {request.questions.map((question) => (
+            <UserQuestionField
+              key={question.id}
+              question={question}
+              value={answers[question.id]}
+              showPrompt={request.questions.length > 1}
+              onChange={(value) => onAnswer(question.id, value)}
+            />
+          ))}
+          {inlineContinue && (
+            <button type="submit" className="question-submit" disabled={submitting}>
+              {submitting ? 'Sending…' : 'Continue'}
+            </button>
+          )}
+        </div>
+        {error && (
+          <p className="user-question-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!inlineContinue && (
+          <div className="ask-user-actions">
+            <button type="submit" className="question-submit" disabled={submitting}>
+              {submitting ? 'Sending…' : 'Continue'}
+            </button>
+          </div>
+        )}
+      </form>
+    </section>
+  );
+}
+
+function Welcome({ onConnect, onSuggestion }: { onConnect: () => void; onSuggestion: (prompt: string) => void }) {
   return (
     <div className="welcome">
       <div className="welcome-orb">
@@ -1483,11 +1575,7 @@ function Welcome({
       </p>
       <div className="suggestion-grid">
         {suggestions.map(({ title, detail, prompt, icon: Icon, tone }) => (
-          <button
-            className="suggestion"
-            key={title}
-            onClick={() => onSuggestion(prompt)}
-          >
+          <button className="suggestion" key={title} onClick={() => onSuggestion(prompt)}>
             <span className={`suggestion-icon ${tone}`}>
               <Icon size={16} />
             </span>
@@ -1504,8 +1592,7 @@ function Welcome({
           <Zap size={15} />
         </span>
         <span>
-          First time here? <strong>Connect a model provider</strong> to get
-          started.
+          First time here? <strong>Connect a model provider</strong> to get started.
         </span>
         <ArrowUpRight size={14} />
       </button>
@@ -1517,7 +1604,7 @@ function getApprovalHeading(approval: PendingApproval): string {
   if (approval.source === 'terminal') return 'Allow this command?';
   switch (approval.request.toolName) {
     case 'edit_file':
-      return 'Allow this file change?';
+      return 'Allow this file edit?';
     case 'write_file':
       return 'Allow this file to be written?';
     case 'terminal':
@@ -1528,8 +1615,7 @@ function getApprovalHeading(approval: PendingApproval): string {
 }
 
 function getApprovalDescription(approval: PendingApproval): string {
-  if (approval.source === 'terminal')
-    return 'Chanakya wants to run a command in this workspace.';
+  if (approval.source === 'terminal') return 'Chanakya wants to run a command in this workspace.';
   switch (approval.request.toolName) {
     case 'edit_file':
       return 'Review the proposed change before it is applied.';
@@ -1552,8 +1638,7 @@ function getApprovalPreview(approval: PendingApproval): ApprovalPreview {
   }
 
   const newline = approval.request.details.indexOf('\n');
-  if (newline < 0)
-    return { kind: 'generic', details: approval.request.details };
+  if (newline < 0) return { kind: 'generic', details: approval.request.details };
 
   let input: unknown;
   try {
@@ -1561,15 +1646,12 @@ function getApprovalPreview(approval: PendingApproval): ApprovalPreview {
   } catch {
     return { kind: 'generic', details: approval.request.details };
   }
-  if (!isRecord(input))
-    return { kind: 'generic', details: approval.request.details };
+  if (!isRecord(input)) return { kind: 'generic', details: approval.request.details };
 
   const path = readString(input, 'path');
   if (approval.request.toolName === 'terminal') {
     const command = readString(input, 'command');
-    return command
-      ? { kind: 'command', command }
-      : { kind: 'generic', details: approval.request.details };
+    return command ? { kind: 'command', command } : { kind: 'generic', details: approval.request.details };
   }
   if (approval.request.toolName === 'edit_file') {
     const before = readString(input, 'old_string');
@@ -1596,28 +1678,33 @@ function readString(record: Record<string, unknown>, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-function ApprovalPreviewContent({ preview }: { preview: ApprovalPreview }) {
+function ApprovalPreviewContent({ preview, toolName }: { preview: ApprovalPreview; toolName: string }) {
   if (preview.kind === 'command') {
     return (
       <div className="approval-preview">
+        <div className="approval-resource">
+          <Terminal size={13} aria-hidden="true" />
+          <code>{toolName}</code>
+        </div>
         {preview.workingDirectory && (
           <div className="approval-location">
             <span>Workspace</span>
             <code>{preview.workingDirectory}</code>
           </div>
         )}
-        <div className="approval-command">
-          <span>Command</span>
+        <details className="approval-review">
+          <summary>Review command</summary>
           <pre>{preview.command}</pre>
-        </div>
+        </details>
       </div>
     );
   }
   if (preview.kind === 'edit') {
     return (
       <div className="approval-preview">
-        <div className="approval-location">
-          <span>File</span>
+        <div className="approval-resource">
+          <FileText size={13} aria-hidden="true" />
+          <code>{toolName}</code>
           <code>{preview.path}</code>
         </div>
         <details className="approval-review">
@@ -1639,8 +1726,9 @@ function ApprovalPreviewContent({ preview }: { preview: ApprovalPreview }) {
   if (preview.kind === 'write') {
     return (
       <div className="approval-preview">
-        <div className="approval-location">
-          <span>File</span>
+        <div className="approval-resource">
+          <FileText size={13} aria-hidden="true" />
+          <code>{toolName}</code>
           <code>{preview.path}</code>
         </div>
         <details className="approval-review">
@@ -1652,8 +1740,52 @@ function ApprovalPreviewContent({ preview }: { preview: ApprovalPreview }) {
   }
   return (
     <div className="approval-preview">
-      <pre>{preview.details}</pre>
+      <div className="approval-resource">
+        <FileText size={13} aria-hidden="true" />
+        <code>{toolName}</code>
+      </div>
+      <details className="approval-review">
+        <summary>Review details</summary>
+        <pre>{preview.details}</pre>
+      </details>
     </div>
+  );
+}
+
+function ToolApprovalCard({
+  approval,
+  preview,
+  onDecision,
+}: {
+  approval: PendingApproval;
+  preview: ApprovalPreview;
+  onDecision: (decision: 'approve' | 'deny') => void;
+}) {
+  const toolName = approval.source === 'terminal' ? 'terminal' : approval.request.toolName;
+
+  return (
+    <section className="approval-card" role="region" aria-label="Action approval" aria-live="polite">
+      <header className="approval-card-header">
+        <div className="approval-card-title">
+          <LockKeyhole size={15} aria-hidden="true" />
+          <strong>{getApprovalHeading(approval)}</strong>
+        </div>
+        <span className="approval-required">ACTION REQUIRED</span>
+      </header>
+      <p className="approval-description">{getApprovalDescription(approval)}</p>
+      <ApprovalPreviewContent preview={preview} toolName={toolName} />
+      <footer className="approval-card-footer">
+        <span className="approval-policy">ASK BEFORE ACTIONS</span>
+        <div className="approval-card-actions">
+          <button type="button" className="approval-deny" onClick={() => onDecision('deny')}>
+            Deny
+          </button>
+          <button type="button" className="approval-approve" onClick={() => onDecision('approve')}>
+            Allow once
+          </button>
+        </div>
+      </footer>
+    </section>
   );
 }
 
@@ -1668,15 +1800,36 @@ function formatElapsedDuration(seconds: number): string {
 function Message({
   message,
   onOpenSettings,
+  approval,
+  onApprovalDecision,
+  userQuestion,
+  userQuestionAnswers,
+  userQuestionError,
+  userQuestionSubmitting,
+  onUserQuestionAnswer,
+  onUserQuestionSubmit,
+  onAgentModeSuggestionDecision,
 }: {
   message: ChatMessage;
   onOpenSettings: () => void;
+  approval?: PendingApproval;
+  onApprovalDecision: (decision: 'approve' | 'deny') => void;
+  userQuestion?: UserQuestionRequest;
+  userQuestionAnswers: Record<string, UserQuestionAnswerValue>;
+  userQuestionError: string;
+  userQuestionSubmitting: boolean;
+  onUserQuestionAnswer: (questionId: string, value: UserQuestionAnswerValue) => void;
+  onUserQuestionSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onAgentModeSuggestionDecision: (
+    decision: 'continue-in-agent' | 'stay-in-ask',
+  ) => void;
 }) {
   const [currentTime, setCurrentTime] = useState(Date.now());
-  const hasActiveReasoning =
-    message.reasoningSegments?.some(
-      (segment) => segment.status === 'thinking',
-    ) ?? false;
+  const hasActiveReasoning = message.reasoningSegments?.some((segment) => segment.status === 'thinking') ?? false;
+  const agentModeSuggestion = getAgentModeSuggestionMessage(
+    userQuestion,
+    message.toolActivities,
+  );
   useEffect(() => {
     if (!hasActiveReasoning) return;
     const interval = window.setInterval(() => setCurrentTime(Date.now()), 1000);
@@ -1686,37 +1839,26 @@ function Message({
   if (message.role === 'user') {
     return (
       <article className="message-row user">
-        <div className="message-avatar">N</div>
-        <div className="message-content">
-          <div className="message-meta">
-            You <span>Just now</span>
-          </div>
-          {message.attachments && message.attachments.length > 0 && (
-            <div
-              className="message-attachments"
-              aria-label="Attached documents"
-            >
-              {message.attachments.map((file, index) => (
-                <span
-                  className="attachment-chip"
-                  key={`${file.name}-${index}`}
-                  title={file.name}
-                >
-                  <Paperclip size={12} />
-                  <span>
-                    {file.name}
-                    {file.truncated ? ' · text truncated' : ''}
-                  </span>
-                </span>
-              ))}
+        <div className="message-content user-content">
+          <div className="user-message-bubble">
+            <div className="message-meta">
+              You <span>· Just now</span>
             </div>
-          )}
-          {message.content && (
-            <MarkdownContent
-              content={message.content}
-              className="user-markdown"
-            />
-          )}
+            {message.attachments && message.attachments.length > 0 && (
+              <div className="message-attachments" aria-label="Attached documents">
+                {message.attachments.map((file, index) => (
+                  <span className="attachment-chip" key={`${file.name}-${index}`} title={file.name}>
+                    <Paperclip size={12} />
+                    <span>
+                      {file.name}
+                      {file.truncated ? ' · text truncated' : ''}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {message.content && <MarkdownContent content={message.content} className="user-markdown" />}
+          </div>
         </div>
       </article>
     );
@@ -1747,9 +1889,7 @@ function Message({
         {message.reasoningSegments?.map((segment) => {
           const elapsedSeconds = Math.max(
             0,
-            Math.floor(
-              ((segment.completedAt ?? currentTime) - segment.startedAt) / 1000,
-            ),
+            Math.floor(((segment.completedAt ?? currentTime) - segment.startedAt) / 1000),
           );
           const label =
             segment.status === 'thinking'
@@ -1773,84 +1913,61 @@ function Message({
             </details>
           );
         })}
-        {message.toolActivities && message.toolActivities.length > 0 && (
-          <section
-            className="tool-activity-list"
-            aria-label="Agent tool activity"
-          >
-            {message.toolActivities.map((activity) => (
-              <details className="tool-activity" key={activity.toolCallId}>
-                <summary>
-                  <span className="tool-activity-icon">
-                    {getToolActivityIcon(activity.toolName)}
-                  </span>
-                  <span className="tool-activity-name">
-                    {getToolActivityLabel(activity)}
-                  </span>
-                  <span className={`tool-status ${activity.status}`}>
-                    {getToolStatusIcon(activity.status)}{' '}
-                    {getToolStatusLabel(activity.status)}
-                  </span>
-                </summary>
-                <div className="tool-activity-content">
-                  <strong>Input</strong>
-                  <pre>{activity.input}</pre>
-                  {activity.output && (
-                    <>
-                      <strong>Output</strong>
-                      <pre>{activity.output}</pre>
-                    </>
-                  )}
-                  {activity.error && (
-                    <>
-                      <strong className="tool-error-label">Error</strong>
-                      <pre className="tool-error-output">{activity.error}</pre>
-                    </>
-                  )}
-                </div>
-              </details>
-            ))}
-          </section>
-        )}
         {message.content &&
           (message.mode === 'agent' ? (
             <section className="agent-summary">
               <div className="agent-summary-heading">
                 <strong>Summary</strong>
                 <div className="agent-work-stats">
-                  {message.agentStartedAt !== undefined &&
-                    message.agentCompletedAt !== undefined && (
-                      <span>
-                        Worked for{' '}
-                        {formatElapsedDuration(
-                          Math.max(
-                            0,
-                            Math.floor(
-                              (message.agentCompletedAt -
-                                message.agentStartedAt) /
-                                1000,
-                            ),
-                          ),
-                        )}
-                      </span>
-                    )}
+                  {message.agentStartedAt !== undefined && message.agentCompletedAt !== undefined && (
+                    <span>
+                      Worked for{' '}
+                      {formatElapsedDuration(
+                        Math.max(0, Math.floor((message.agentCompletedAt - message.agentStartedAt) / 1000)),
+                      )}
+                    </span>
+                  )}
                   {message.agentStepCount !== undefined && (
                     <span title="Completed model steps, including tool cycles">
-                      {message.agentStepCount}{' '}
-                      {message.agentStepCount === 1 ? 'step' : 'steps'}
+                      {message.agentStepCount} {message.agentStepCount === 1 ? 'step' : 'steps'}
                     </span>
                   )}
                 </div>
               </div>
-              <MarkdownContent
-                content={message.content}
-                className="assistant-text"
-              />
+              <MarkdownContent content={message.content} className="assistant-text" />
             </section>
           ) : (
-            <MarkdownContent
-              content={message.content}
-              className="assistant-text"
+            <MarkdownContent content={message.content} className="assistant-text" />
+          ))}
+        {message.toolActivities?.map((activity) => {
+          const file = getGeneratedFile(activity);
+          return file ? (
+            <GeneratedFileCard key={activity.toolCallId} file={file} />
+          ) : null;
+        })}
+        {approval && (
+          <ToolApprovalCard
+            approval={approval}
+            preview={getApprovalPreview(approval)}
+            onDecision={onApprovalDecision}
+          />
+        )}
+        {userQuestion &&
+          (agentModeSuggestion ? (
+            <AgentModeSuggestionCard
+              message={agentModeSuggestion}
+              error={userQuestionError}
+              disabled={userQuestionSubmitting}
+              onDecision={onAgentModeSuggestionDecision}
+            />
+          ) : (
+            <AskUserCard
+              request={userQuestion}
+              answers={userQuestionAnswers}
+              error={userQuestionError}
+              submitting={userQuestionSubmitting}
+              onAnswer={onUserQuestionAnswer}
+              onSubmit={onUserQuestionSubmit}
             />
           ))}
         {message.status === 'error' && (
@@ -1864,21 +1981,275 @@ function Message({
             )}
           </div>
         )}
-        {message.status === 'cancelled' && (
-          <div className="generation-cancelled">{message.error}</div>
-        )}
+        {message.status === 'cancelled' && <div className="generation-cancelled">{message.error}</div>}
       </div>
     </article>
   );
 }
 
-function MarkdownContent({
-  content,
-  className,
+function AgentModeSuggestionCard({
+  message,
+  error,
+  disabled,
+  onDecision,
 }: {
-  content: string;
-  className: string;
+  message: string;
+  error: string;
+  disabled: boolean;
+  onDecision: (decision: 'continue-in-agent' | 'stay-in-ask') => void;
 }) {
+  return (
+    <section className="agent-mode-suggestion" aria-label="Continue in Agent mode">
+      <div className="agent-mode-suggestion-heading">
+        <Sparkles size={15} />
+        <strong>Chanakya thinks Agent mode fits this task</strong>
+      </div>
+      <p>{message}</p>
+      <div className="agent-mode-suggestion-actions">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onDecision('continue-in-agent')}
+        >
+          Continue in Agent mode
+          <ChevronRight size={14} />
+        </button>
+        <button
+          type="button"
+          className="agent-mode-suggestion-stay"
+          disabled={disabled}
+          onClick={() => onDecision('stay-in-ask')}
+        >
+          Stay in Ask mode
+        </button>
+      </div>
+      {error && <p className="agent-mode-suggestion-error">{error}</p>}
+    </section>
+  );
+}
+
+function getAgentModeSuggestionMessage(
+  request: UserQuestionRequest | undefined,
+  activities: ToolActivity[] | undefined,
+): string | null {
+  if (
+    !request ||
+    !activities?.some(
+      (activity) =>
+        activity.toolCallId === request.requestId &&
+        activity.toolName === 'suggest_agent_mode' &&
+        activity.status === 'running',
+    )
+  ) {
+    return null;
+  }
+
+  const question = request?.questions.find(
+    (item) => item.id === AGENT_MODE_SUGGESTION_QUESTION_ID,
+  );
+  return question?.type === 'single-choice' ? question.prompt : null;
+}
+
+function GeneratedFileCard({ file }: { file: GeneratedFileInput }) {
+  const [error, setError] = useState('');
+
+  function downloadFile() {
+    try {
+      const url = URL.createObjectURL(
+        new Blob([file.content], { type: file.contentType }),
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.filename;
+      link.style.display = 'none';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setError('');
+    } catch (downloadError) {
+      setError(getErrorMessage(downloadError));
+    }
+  }
+
+  return (
+    <section className="generated-file-card" aria-label="Generated file">
+      <FileText size={17} />
+      <div className="generated-file-copy">
+        <strong title={file.filename}>{file.filename}</strong>
+        <small>{formatByteCount(file.content)} · Ready to download</small>
+        {error && <small className="generated-file-error">{error}</small>}
+      </div>
+      <button type="button" onClick={downloadFile}>
+        <Download size={14} />
+        Download
+      </button>
+    </section>
+  );
+}
+
+function getGeneratedFile(activity: ToolActivity): GeneratedFileInput | null {
+  if (
+    activity.toolName !== 'create_downloadable_file' ||
+    activity.status !== 'complete'
+  ) {
+    return null;
+  }
+
+  try {
+    const input: unknown = JSON.parse(activity.input);
+    const parsed = generatedFileInputSchema.safeParse(input);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function RunMonitor({
+  message,
+  isRunning,
+  isPaused,
+  provider,
+  conversationModel,
+  onOpenSettings,
+}: {
+  message: ChatMessage | undefined;
+  isRunning: boolean;
+  isPaused: boolean;
+  provider: Provider | undefined;
+  conversationModel: string | null | undefined;
+  onOpenSettings: () => void;
+}) {
+  const activities = message?.toolActivities ?? [];
+  const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(Date.now());
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = window.setInterval(() => setCurrentTime(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning]);
+  const status = isPaused
+    ? 'PAUSED'
+    : isRunning
+      ? 'RUNNING'
+      : message?.status === 'error'
+        ? 'ERROR'
+        : message?.status === 'cancelled'
+          ? 'STOPPED'
+          : message?.status === 'complete'
+            ? 'COMPLETE'
+            : 'IDLE';
+  const model = message?.modelInfo?.model ?? conversationModel ?? provider?.model;
+  const providerName = message?.modelInfo?.routedVia ?? provider?.name;
+  const selectedActivity =
+    activities.find((activity) => activity.toolCallId === selectedActivityId) ??
+    activities.find((activity) => activity.status === 'awaiting-approval' || activity.status === 'running') ??
+    activities.at(-1);
+  const runStatus = status === 'COMPLETE' ? 'DONE' : status === 'IDLE' ? 'QUEUED' : status;
+
+  return (
+    <aside className="run-monitor" aria-label="Run monitor">
+      <header className="run-monitor-header">
+        <h2>Run monitor</h2>
+        <span className={`run-monitor-state ${status.toLowerCase()}`}>{status}</span>
+      </header>
+      <div className="run-monitor-context">
+        <span>RUN TIMELINE</span>
+        {message?.agentStartedAt && (
+          <span>
+            {formatElapsedDuration(
+              Math.max(0, Math.floor(((message.agentCompletedAt ?? currentTime) - message.agentStartedAt) / 1000)),
+            )}
+          </span>
+        )}
+      </div>
+      <section className="run-monitor-model" aria-label="Model information">
+        <div>
+          <span>Provider</span>
+          <strong>{providerName ?? 'Not selected'}</strong>
+        </div>
+        <div>
+          <span>Model</span>
+          <strong>{model ?? 'Choose a model'}</strong>
+        </div>
+        {!provider && (
+          <button type="button" onClick={onOpenSettings}>
+            Configure a provider
+          </button>
+        )}
+      </section>
+      <div className="run-monitor-section-label">EXECUTION TIMELINE</div>
+      {message?.mode === 'agent' || activities.length > 0 ? (
+        <section className="run-timeline-list" aria-label="Run timeline">
+          {message?.mode === 'agent' && (
+            <div className={`run-timeline-row ${runStatus.toLowerCase()}`}>
+              <span className="run-timeline-icon">
+                <Sparkles size={13} />
+              </span>
+              <span className="run-timeline-copy">
+                <strong>Agent task</strong>
+                <small>
+                  {message.agentStepCount
+                    ? `${message.agentStepCount} model steps completed`
+                    : message.agentStage === 'executing'
+                      ? 'Executing the request'
+                      : 'Preparing response'}
+                </small>
+              </span>
+              <span className={`run-timeline-status ${runStatus.toLowerCase()}`}>{runStatus}</span>
+            </div>
+          )}
+          {activities.map((activity) => (
+            <button
+              type="button"
+              className={`run-timeline-row ${activity.status}${selectedActivity?.toolCallId === activity.toolCallId ? ' selected' : ''}`}
+              key={activity.toolCallId}
+              aria-pressed={selectedActivity?.toolCallId === activity.toolCallId}
+              onClick={() => setSelectedActivityId(activity.toolCallId)}
+            >
+              <span className={`run-timeline-icon ${activity.status}`}>{getToolActivityIcon(activity.toolName)}</span>
+              <span className="run-timeline-copy">
+                <strong>{getToolActivityTitle(activity)}</strong>
+                <small>{getToolActivitySubtitle(activity)}</small>
+              </span>
+              <span className={`run-timeline-status ${activity.status}`} title={getToolStatusLabel(activity.status)}>
+                {getToolStatusIcon(activity.status)}
+                {getToolStatusLabel(activity.status)}
+              </span>
+            </button>
+          ))}
+          {selectedActivity && (
+            <section className="run-timeline-detail">
+              <div className="run-timeline-detail-label">
+                {selectedActivity.toolName.replaceAll('_', ' ').toUpperCase()} / INPUT
+              </div>
+              <pre>{getToolActivityInputSummary(selectedActivity)}</pre>
+              <div className="run-timeline-detail-label">OUTPUT</div>
+              <pre>
+                {selectedActivity.output ??
+                  (selectedActivity.status === 'awaiting-approval'
+                    ? 'Not run · approval pending'
+                    : selectedActivity.status === 'running'
+                      ? 'Waiting for tool result'
+                      : selectedActivity.status === 'error'
+                        ? 'Tool failed · see error details'
+                        : 'No output returned')}
+              </pre>
+              {selectedActivity.error && <p className="run-timeline-error">{selectedActivity.error}</p>}
+            </section>
+          )}
+        </section>
+      ) : (
+        <div className="run-monitor-empty">
+          <Sparkles size={17} />
+          <p>{message ? 'No tool calls in this run.' : 'Agent tool calls will appear here as they run.'}</p>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function MarkdownContent({ content, className }: { content: string; className: string }) {
   // Normalize newlines to prevent unwanted blank lines between text lines
   // The model sometimes outputs double newlines (\n\n) which markdown interprets as paragraph breaks
   // Strategy: collapse 2 newlines to single (same paragraph), preserve 3+ as paragraph breaks
@@ -1890,19 +2261,13 @@ function MarkdownContent({
 
   return (
     <div className={`markdown-content ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-        {normalizedContent}
-      </ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{normalizedContent}</ReactMarkdown>
     </div>
   );
 }
 
-function getAgentStageLabel(
-  stage: AgentStage,
-  status: ChatMessage['status'],
-): string {
-  if (status === 'complete')
-    return stage === 'summarizing' ? 'Done · summarized' : 'Done';
+function getAgentStageLabel(stage: AgentStage, status: ChatMessage['status']): string {
+  if (status === 'complete') return stage === 'summarizing' ? 'Done · summarized' : 'Done';
   if (status === 'error') return 'Stopped';
   if (status === 'cancelled') return 'Cancelled';
   switch (stage) {
@@ -1915,36 +2280,128 @@ function getAgentStageLabel(
   }
 }
 
-function getToolActivityLabel(
-  activity: NonNullable<ChatMessage['toolActivities']>[number],
-): string {
+function getToolActivityTitle(activity: NonNullable<ChatMessage['toolActivities']>[number]): string {
+  if (activity.toolName === 'use_skill') {
+    const skillId = getToolActivityRecord(activity.input)?.skill_id;
+    return `Using skill${typeof skillId === 'string' ? `: ${skillId}` : ''}`;
+  }
+  const skillScriptName = getSkillScriptName(activity);
+  if (skillScriptName) return `Run skill script: ${skillScriptName}`;
+
+  const target = getToolActivityParameter(activity.input);
+  const fileTool = ['read_file', 'edit_file', 'write_file', 'list_files', 'create_downloadable_file'].includes(
+    activity.toolName,
+  );
+  const shortTarget = target
+    ? fileTool
+      ? target
+          .split(/[\\/]/)
+          .at(-1)
+          ?.replace(/\.[^.]+$/, '')
+          .replaceAll(/[-_]/g, ' ')
+      : target.replace(/\s+/g, ' ').slice(0, 60)
+    : '';
   switch (activity.toolName) {
     case 'search_web':
-      return activity.status === 'complete'
-        ? 'Searched online'
-        : 'Searching online';
+      return shortTarget ? `Search ${shortTarget}` : 'Search the web';
     case 'read_file':
-      return activity.status === 'complete' ? 'Read file' : 'Reading file';
-    case 'write_file':
+      return `Read ${shortTarget || 'file'}`;
     case 'edit_file':
-      return activity.status === 'complete' ? 'Updated file' : 'Writing file';
+      return `Edit ${shortTarget || 'file'}`;
+    case 'write_file':
+      return `Write ${shortTarget || 'file'}`;
+    case 'create_downloadable_file':
+      return `Create ${shortTarget || 'download'}`;
     case 'list_files':
-      return activity.status === 'complete'
-        ? 'Reviewed files'
-        : 'Reviewing files';
+      return shortTarget ? `Review ${shortTarget}` : 'Review files';
     case 'get_environment':
-      return activity.status === 'complete'
-        ? 'Checked environment'
-        : 'Checking environment';
+      return 'Check environment';
     case 'manage_todo':
-      return activity.status === 'complete'
-        ? 'Updated checklist'
-        : 'Updating checklist';
+      return 'Update checklist';
     case 'terminal':
-      return activity.status === 'complete' ? 'Ran command' : 'Running command';
+      return 'Run command';
     default:
       return activity.toolName.replaceAll('_', ' ');
   }
+}
+
+function getToolActivitySubtitle(activity: NonNullable<ChatMessage['toolActivities']>[number]): string {
+  if (activity.toolName === 'use_skill' && activity.output) {
+    const output = parseToolActivityJson(activity.output);
+    if (Array.isArray(output?.scripts) && output.scripts.length) {
+      const names = output.scripts
+        .filter((script): script is string => typeof script === 'string')
+        .map((script) => script.split(/[\\/]/).at(-1))
+        .filter((name): name is string => Boolean(name));
+      if (names.length) return `Scripts available: ${names.slice(0, 3).join(', ')}`;
+    }
+    return 'Skill instructions loaded';
+  }
+  if (getSkillScriptName(activity)) return 'Skill helper script';
+  if (
+    activity.toolName === 'suggest_agent_mode' &&
+    activity.status === 'running'
+  ) {
+    return 'Waiting for your choice';
+  }
+  if (activity.status === 'awaiting-approval') return 'Waiting for permission';
+  if (activity.status === 'running') return 'Action in progress';
+  if (activity.status === 'error') return 'Action failed';
+  if (activity.output) return `${activity.toolName} · ${formatByteCount(activity.output)}`;
+  return activity.toolName;
+}
+
+function getToolActivityInputSummary(activity: NonNullable<ChatMessage['toolActivities']>[number]): string {
+  const parameter = getToolActivityParameter(activity.input);
+  return parameter || activity.input || 'No input provided';
+}
+
+function getToolActivityParameter(input: string): string {
+  try {
+    const parsed: unknown = JSON.parse(input);
+    if (!isRecord(parsed)) return input;
+    for (const key of ['path', 'filePath', 'filename', 'command', 'query', 'url', 'directory', 'pattern', 'skill_id']) {
+      const value = parsed[key];
+      if (typeof value === 'string') return value;
+    }
+  } catch {
+    return input;
+  }
+  return input;
+}
+
+function getToolActivityRecord(input: string): Record<string, unknown> | null {
+  const parsed = parseToolActivityJson(input);
+  return parsed && !Array.isArray(parsed) ? parsed : null;
+}
+
+function parseToolActivityJson(input: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(input);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function getSkillScriptName(activity: NonNullable<ChatMessage['toolActivities']>[number]): string | null {
+  if (activity.toolName !== 'terminal') return null;
+  const command = getToolActivityRecord(activity.input)?.command;
+  if (typeof command !== 'string') return null;
+
+  const tokens = command.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
+  for (const token of tokens) {
+    const candidate = token.replace(/^["']|["']$/g, '').replace(/[),;]+$/, '');
+    const match = /(?:^|[\\/])skills[\\/]([a-z0-9-]+)[\\/]scripts[\\/](.+)$/i.exec(candidate);
+    const scriptName = match?.[2].split(/[\\/]/).at(-1)?.replace(/[),;]+$/, '');
+    if (scriptName) return scriptName;
+  }
+  return null;
+}
+
+function formatByteCount(value: string): string {
+  const bytes = new TextEncoder().encode(value).length;
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
 function getToolActivityIcon(toolName: string) {
@@ -1953,9 +2410,13 @@ function getToolActivityIcon(toolName: string) {
       return <Globe size={12} />;
     case 'read_file':
       return <FileText size={12} />;
+    case 'use_skill':
+      return <Sparkles size={12} />;
     case 'write_file':
     case 'edit_file':
       return <Save size={12} />;
+    case 'create_downloadable_file':
+      return <FileText size={12} />;
     case 'list_files':
       return <List size={12} />;
     case 'terminal':
@@ -1980,18 +2441,16 @@ function getToolStatusIcon(status: string) {
   }
 }
 
-function getToolStatusLabel(
-  status: NonNullable<ChatMessage['toolActivities']>[number]['status'],
-): string {
+function getToolStatusLabel(status: NonNullable<ChatMessage['toolActivities']>[number]['status']): string {
   switch (status) {
     case 'complete':
-      return 'done';
+      return 'DONE';
     case 'error':
-      return 'error';
+      return 'ERROR';
     case 'running':
-      return 'running';
+      return 'RUNNING';
     case 'awaiting-approval':
-      return 'waiting';
+      return 'PAUSED';
     default:
       return status;
   }
@@ -2075,9 +2534,7 @@ function SettingsScreen({
   async function updateEnabled(provider: Provider, enabled: boolean) {
     setActionError('');
     try {
-      onSettingsChange(
-        await window.chanakya.providers.setEnabled(provider.id, enabled),
-      );
+      onSettingsChange(await window.chanakya.providers.setEnabled(provider.id, enabled));
     } catch (updateError) {
       setActionError(getErrorMessage(updateError));
     }
@@ -2093,27 +2550,24 @@ function SettingsScreen({
     { id: 'memory', label: 'Local memory', icon: Database },
     { id: 'skills', label: 'Skills marketplace', icon: Grid2X2 },
   ];
-  const pageInfo: Record<SettingsTab, { number: string; description: string }> =
-    {
-      appearance: {
-        number: '01',
-        description: 'Make Chanakya feel at home on your desktop.',
-      },
-      providers: {
-        number: '02',
-        description:
-          'Configure model access and the web source used in conversations.',
-      },
-      memory: {
-        number: '03',
-        description:
-          'Manage the preferences, facts, and decisions Chanakya remembers.',
-      },
-      skills: {
-        number: '04',
-        description: 'Add and manage skills available to your assistant.',
-      },
-    };
+  const pageInfo: Record<SettingsTab, { number: string; description: string }> = {
+    appearance: {
+      number: '01',
+      description: 'Make Chanakya feel at home on your desktop.',
+    },
+    providers: {
+      number: '02',
+      description: 'Configure model access and the web source used in conversations.',
+    },
+    memory: {
+      number: '03',
+      description: 'Manage the preferences, facts, and decisions Chanakya remembers.',
+    },
+    skills: {
+      number: '04',
+      description: 'Add and manage skills available to your assistant.',
+    },
+  };
 
   return (
     <section className="settings-screen" aria-labelledby="settings-heading">
@@ -2131,10 +2585,7 @@ function SettingsScreen({
             <span className="state-dot" />
             Local workspace
           </span>
-          <button
-            className="settings-theme-button"
-            onClick={() => onThemeChange(theme === 'dark' ? 'light' : 'dark')}
-          >
+          <button className="settings-theme-button" onClick={() => onThemeChange(theme === 'dark' ? 'light' : 'dark')}>
             {theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}
             {theme === 'dark' ? 'Dark' : 'Light'}
           </button>
@@ -2178,9 +2629,7 @@ function SettingsScreen({
               <span className="settings-page-kicker">
                 {pageInfo[activeTab].number} <span>/</span> PREFERENCES
               </span>
-              <h1 id="settings-heading">
-                {tabs.find((tab) => tab.id === activeTab)?.label}
-              </h1>
+              <h1 id="settings-heading">{tabs.find((tab) => tab.id === activeTab)?.label}</h1>
               <p>{pageInfo[activeTab].description}</p>
             </div>
             {activeTab === 'providers' && (
@@ -2204,15 +2653,12 @@ function SettingsScreen({
                     <div>
                       <h3>Provider configurations</h3>
                       <p>
-                        API keys are encrypted with your operating system&apos;s
-                        secure credential storage. Saved keys are never sent
-                        back to the UI.
+                        API keys are encrypted with your operating system&apos;s secure credential storage. Saved keys
+                        are never sent back to the UI.
                       </p>
                     </div>
                   </div>
-                  {(error || actionError) && (
-                    <div className="settings-error">{actionError || error}</div>
-                  )}
+                  {(error || actionError) && <div className="settings-error">{actionError || error}</div>}
                   {loading ? (
                     <div className="settings-loading">Loading providers…</div>
                   ) : settings.providers.length === 0 && !creating ? (
@@ -2227,34 +2673,23 @@ function SettingsScreen({
                         <div className="provider-card" key={provider.id}>
                           <div className="provider-card-main">
                             <span className={`provider-logo ${provider.kind}`}>
-                              {providerKinds
-                                .find((item) => item.kind === provider.kind)
-                                ?.name.slice(0, 1) ?? 'P'}
+                              {providerKinds.find((item) => item.kind === provider.kind)?.name.slice(0, 1) ?? 'P'}
                             </span>
                             <span className="provider-info">
                               <strong>{provider.name}</strong>
                               <small>{provider.model}</small>
                             </span>
                             <span className="provider-status">
-                              {!provider.enabled
-                                ? 'Disabled'
-                                : provider.hasApiKey
-                                  ? 'Key saved'
-                                  : 'No API key'}
+                              {!provider.enabled ? 'Disabled' : provider.hasApiKey ? 'Key saved' : 'No API key'}
                             </span>
                           </div>
                           <div className="provider-actions">
                             <button
                               className="provider-action"
                               onClick={() => onSelectProvider(provider.id)}
-                              disabled={
-                                !provider.enabled ||
-                                settings.selectedProviderId === provider.id
-                              }
+                              disabled={!provider.enabled || settings.selectedProviderId === provider.id}
                             >
-                              {settings.selectedProviderId === provider.id
-                                ? 'Selected'
-                                : 'Use model'}
+                              {settings.selectedProviderId === provider.id ? 'Selected' : 'Use model'}
                             </button>
                             <button
                               className="provider-action"
@@ -2268,16 +2703,11 @@ function SettingsScreen({
                             </button>
                             <button
                               className="provider-action"
-                              onClick={() =>
-                                void updateEnabled(provider, !provider.enabled)
-                              }
+                              onClick={() => void updateEnabled(provider, !provider.enabled)}
                             >
                               {provider.enabled ? 'Disable' : 'Enable'}
                             </button>
-                            <button
-                              className="provider-action danger"
-                              onClick={() => void removeProvider(provider.id)}
-                            >
+                            <button className="provider-action danger" onClick={() => void removeProvider(provider.id)}>
                               Remove
                             </button>
                           </div>
@@ -2303,17 +2733,12 @@ function SettingsScreen({
                   <div className="settings-intro">
                     <div>
                       <h3>Web search</h3>
-                      <p>
-                        Connect an HTTP search endpoint. Custom headers are
-                        encrypted and never returned to the UI.
-                      </p>
+                      <p>Connect an HTTP search endpoint. Custom headers are encrypted and never returned to the UI.</p>
                     </div>
                   </div>
                   {error && <div className="settings-error">{error}</div>}
                   {loading ? (
-                    <div className="settings-loading">
-                      Loading search settings…
-                    </div>
+                    <div className="settings-loading">Loading search settings…</div>
                   ) : (
                     <SearchProviderForm
                       settings={searchSettings}
@@ -2350,11 +2775,7 @@ function SettingsScreen({
                             </span>
                           </span>
                           <span className="theme-option-label">
-                            {option === 'light' ? (
-                              <Sun size={13} />
-                            ) : (
-                              <Moon size={13} />
-                            )}
+                            {option === 'light' ? <Sun size={13} /> : <Moon size={13} />}
                             {option[0].toUpperCase() + option.slice(1)}
                             {theme === option && <Check size={13} />}
                           </span>
@@ -2367,10 +2788,7 @@ function SettingsScreen({
                       <h2>Accent color</h2>
                       <p>Used for key actions, selected states, and focus.</p>
                     </div>
-                    <div
-                      className="accent-presets"
-                      aria-label="Accent color presets"
-                    >
+                    <div className="accent-presets" aria-label="Accent color presets">
                       {ACCENT_PRESETS.map((preset) => (
                         <button
                           className="accent-preset"
@@ -2380,13 +2798,8 @@ function SettingsScreen({
                           aria-pressed={accentColor === preset.color}
                           onClick={() => onAccentColorChange(preset.color)}
                         >
-                          <span
-                            className="accent-swatch"
-                            style={{ backgroundColor: preset.color }}
-                          >
-                            {accentColor === preset.color && (
-                              <Check size={15} />
-                            )}
+                          <span className="accent-swatch" style={{ backgroundColor: preset.color }}>
+                            {accentColor === preset.color && <Check size={15} />}
                           </span>
                           {preset.name}
                         </button>
@@ -2397,9 +2810,7 @@ function SettingsScreen({
                       <input
                         type="color"
                         value={accentColor}
-                        onChange={(event) =>
-                          onAccentColorChange(event.target.value)
-                        }
+                        onChange={(event) => onAccentColorChange(event.target.value)}
                         aria-label="Choose custom accent color"
                       />
                     </label>
@@ -2460,11 +2871,7 @@ function MemorySettingsPanel() {
         if (active) {
           setMemories(result);
           setProjectIds([
-            ...new Set(
-              result
-                .map((memory) => memory.projectId)
-                .filter((id): id is string => Boolean(id)),
-            ),
+            ...new Set(result.map((memory) => memory.projectId).filter((id): id is string => Boolean(id))),
           ]);
         }
       })
@@ -2479,11 +2886,7 @@ function MemorySettingsPanel() {
     };
   }, []);
 
-  async function loadMemories(
-    queryValue = query,
-    scopeValue = scope,
-    projectValue = projectId,
-  ) {
+  async function loadMemories(queryValue = query, scopeValue = scope, projectValue = projectId) {
     setLoading(true);
     setError('');
     setNotice('');
@@ -2505,9 +2908,7 @@ function MemorySettingsPanel() {
         setProjectIds((current) => [
           ...new Set([
             ...current,
-            ...results
-              .map((memory) => memory.projectId)
-              .filter((id): id is string => Boolean(id)),
+            ...results.map((memory) => memory.projectId).filter((id): id is string => Boolean(id)),
           ]),
         ]);
       }
@@ -2529,9 +2930,7 @@ function MemorySettingsPanel() {
       type: draft.type,
       content: draft.content,
       projectId: draft.projectId.trim() || null,
-      ...(draft.confidence === undefined
-        ? {}
-        : { confidence: draft.confidence }),
+      ...(draft.confidence === undefined ? {} : { confidence: draft.confidence }),
     };
     try {
       if (draft.id) {
@@ -2546,9 +2945,7 @@ function MemorySettingsPanel() {
       setDraft(null);
       await loadMemories();
       if (duplicate) {
-        setNotice(
-          'An equivalent memory already exists; no duplicate was added.',
-        );
+        setNotice('An equivalent memory already exists; no duplicate was added.');
       }
     } catch (saveError) {
       setError(getErrorMessage(saveError));
@@ -2570,11 +2967,7 @@ function MemorySettingsPanel() {
   }
 
   async function clearMemories() {
-    if (
-      !window.confirm(
-        'Clear all saved memories from this device? This cannot be undone.',
-      )
-    ) {
+    if (!window.confirm('Clear all saved memories from this device? This cannot be undone.')) {
       return;
     }
     setError('');
@@ -2595,8 +2988,8 @@ function MemorySettingsPanel() {
         <div>
           <h3>Local memory</h3>
           <p>
-            Memories stay on this device. Relevant items may be added to model
-            context; secrets and credentials are rejected.
+            Memories stay on this device. Relevant items may be added to model context; secrets and credentials are
+            rejected.
           </p>
         </div>
         <button
@@ -2653,9 +3046,7 @@ function MemorySettingsPanel() {
           {projectIds.map((id) => (
             <button
               type="button"
-              className={
-                scope === 'project' && projectId === id ? 'active' : ''
-              }
+              className={scope === 'project' && projectId === id ? 'active' : ''}
               aria-pressed={scope === 'project' && projectId === id}
               key={id}
               title={id}
@@ -2672,17 +3063,10 @@ function MemorySettingsPanel() {
         <span className="memory-count">{memories.length} memories</span>
       </form>
 
-      {(error || notice) && (
-        <div className={error ? 'settings-error' : 'memory-notice'}>
-          {error || notice}
-        </div>
-      )}
+      {(error || notice) && <div className={error ? 'settings-error' : 'memory-notice'}>{error || notice}</div>}
 
       {draft && (
-        <form
-          className="memory-editor"
-          onSubmit={(event) => void saveMemory(event)}
-        >
+        <form className="memory-editor" onSubmit={(event) => void saveMemory(event)}>
           <div className="settings-intro">
             <h3>{draft.id ? 'Edit memory' : 'Add memory'}</h3>
           </div>
@@ -2709,9 +3093,7 @@ function MemorySettingsPanel() {
               maxLength={4_000}
               rows={3}
               required
-              onChange={(event) =>
-                setDraft({ ...draft, content: event.target.value })
-              }
+              onChange={(event) => setDraft({ ...draft, content: event.target.value })}
             />
           </label>
           <label className="settings-field">
@@ -2719,9 +3101,7 @@ function MemorySettingsPanel() {
             <input
               value={draft.projectId}
               maxLength={2_048}
-              onChange={(event) =>
-                setDraft({ ...draft, projectId: event.target.value })
-              }
+              onChange={(event) => setDraft({ ...draft, projectId: event.target.value })}
               placeholder="Optional project path or ID"
             />
           </label>
@@ -2729,12 +3109,7 @@ function MemorySettingsPanel() {
             <button className="provider-action" type="submit" disabled={saving}>
               {saving ? 'Saving…' : 'Save memory'}
             </button>
-            <button
-              className="provider-action"
-              type="button"
-              onClick={() => setDraft(null)}
-              disabled={saving}
-            >
+            <button className="provider-action" type="button" onClick={() => setDraft(null)} disabled={saving}>
               Cancel
             </button>
           </div>
@@ -2759,17 +3134,14 @@ function MemorySettingsPanel() {
                   <strong>{memory.content}</strong>
                   <small>
                     Confidence {(memory.confidence * 100).toFixed(0)}%
-                    {memory.sourceConversationId &&
-                      ` · Source ${memory.sourceConversationId}`}
+                    {memory.sourceConversationId && ` · Source ${memory.sourceConversationId}`}
                   </small>
                 </div>
                 <span className={`memory-type-pill ${memory.type}`} role="cell">
                   {getMemoryTypeLabel(memory.type)}
                 </span>
                 <span className="memory-scope-pill" role="cell">
-                  {memory.projectId
-                    ? getMemoryScopeLabel(memory.projectId)
-                    : 'Global'}
+                  {memory.projectId ? getMemoryScopeLabel(memory.projectId) : 'Global'}
                 </span>
                 <span className="memory-updated" role="cell">
                   {getMemoryUpdatedLabel(memory.updatedAt)}
@@ -2807,16 +3179,11 @@ function MemorySettingsPanel() {
           </div>
         </div>
       ) : (
-        <div className="provider-empty">
-          {query ? 'No matching memories.' : 'No saved memories yet.'}
-        </div>
+        <div className="provider-empty">{query ? 'No matching memories.' : 'No saved memories yet.'}</div>
       )}
       <div className="memory-device-note">
         <LockKeyhole size={13} />
-        <span>
-          Memories are stored on this device. Workspace memories are only used
-          in their assigned workspace.
-        </span>
+        <span>Memories are stored on this device. Workspace memories are only used in their assigned workspace.</span>
         <button type="button" onClick={() => void clearMemories()}>
           Clear all
         </button>
@@ -2826,9 +3193,7 @@ function MemorySettingsPanel() {
 }
 
 function getMemoryScopeLabel(projectId: string) {
-  return (
-    projectId.replace(/\\/g, '/').split('/').filter(Boolean).pop() || projectId
-  );
+  return projectId.replace(/\\/g, '/').split('/').filter(Boolean).pop() || projectId;
 }
 
 function getMemoryUpdatedLabel(value: string) {
@@ -2868,9 +3233,7 @@ function SkillsSettingsPanel() {
     try {
       const skill = await window.chanakya.skills.install();
       if (skill) {
-        setSkills((current) =>
-          [...current, skill].sort((a, b) => a.name.localeCompare(b.name)),
-        );
+        setSkills((current) => [...current, skill].sort((a, b) => a.name.localeCompare(b.name)));
       }
     } catch (installError) {
       setError(getErrorMessage(installError));
@@ -2881,13 +3244,8 @@ function SkillsSettingsPanel() {
     setBusySkillId(skill.id);
     setError('');
     try {
-      const updated = await window.chanakya.skills.setEnabled(
-        skill.id,
-        !skill.enabled,
-      );
-      setSkills((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      const updated = await window.chanakya.skills.setEnabled(skill.id, !skill.enabled);
+      setSkills((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     } catch (toggleError) {
       setError(getErrorMessage(toggleError));
     } finally {
@@ -2915,15 +3273,9 @@ function SkillsSettingsPanel() {
       <div className="settings-intro">
         <div>
           <h2>Installed skills</h2>
-          <p>
-            Extend Chanakya with built-in skills or install a skill package from
-            your device.
-          </p>
+          <p>Extend Chanakya with built-in skills or install a skill package from your device.</p>
         </div>
-        <button
-          className="provider-connect add-provider"
-          onClick={() => void installSkill()}
-        >
+        <button className="provider-connect add-provider" onClick={() => void installSkill()}>
           <Plus size={14} /> Add local skill
         </button>
       </div>
@@ -2940,15 +3292,11 @@ function SkillsSettingsPanel() {
               <div className="skill-copy">
                 <div className="skill-title">
                   <strong>{skill.name}</strong>
-                  <span>
-                    {skill.source === 'builtin' ? 'Built in' : 'Installed'}
-                  </span>
+                  <span>{skill.source === 'builtin' ? 'Built in' : 'Installed'}</span>
                 </div>
                 <p>{skill.description}</p>
                 {skill.validationStatus !== 'valid' && (
-                  <small className="skill-warning">
-                    Package {skill.validationStatus}; review before enabling.
-                  </small>
+                  <small className="skill-warning">Package {skill.validationStatus}; review before enabling.</small>
                 )}
               </div>
               <button
@@ -2956,10 +3304,7 @@ function SkillsSettingsPanel() {
                 role="switch"
                 aria-checked={skill.enabled}
                 aria-label={`${skill.enabled ? 'Disable' : 'Enable'} ${skill.name}`}
-                disabled={
-                  busySkillId === skill.id ||
-                  (skill.validationStatus !== 'valid' && !skill.enabled)
-                }
+                disabled={busySkillId === skill.id || (skill.validationStatus !== 'valid' && !skill.enabled)}
                 onClick={() => void toggleSkill(skill)}
               >
                 <span />
@@ -3022,9 +3367,7 @@ function SearchProviderForm({
   const [url, setUrl] = useState(settings.url ?? '');
   const [customHeaders, setCustomHeaders] = useState('');
   const [enabled, setEnabled] = useState(settings.enabled);
-  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(
-    settings.allowPrivateNetwork,
-  );
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(settings.allowPrivateNetwork);
   const [formError, setFormError] = useState('');
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -3035,9 +3378,7 @@ function SearchProviderForm({
       try {
         const parsed: unknown = JSON.parse(customHeaders);
         if (!isStringRecord(parsed)) {
-          setFormError(
-            'Custom headers must be a JSON object with string values.',
-          );
+          setFormError('Custom headers must be a JSON object with string values.');
           return;
         }
         parsedHeaders = parsed;
@@ -3069,8 +3410,7 @@ function SearchProviderForm({
         />
       </label>
       <label className="settings-field">
-        Custom headers (optional JSON){' '}
-        {settings.hasCustomHeaders && <span>(saved securely)</span>}
+        Custom headers (optional JSON) {settings.hasCustomHeaders && <span>(saved securely)</span>}
         <textarea
           rows={3}
           value={customHeaders}
@@ -3094,16 +3434,10 @@ function SearchProviderForm({
         </span>
       </label>
       <label className="private-network-option enabled-option">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-        />
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
         <span>Enable web search</span>
       </label>
-      {(formError || error) && (
-        <div className="settings-error">{formError || error}</div>
-      )}
+      {(formError || error) && <div className="settings-error">{formError || error}</div>}
       <div className="provider-form-actions">
         <button type="submit" className="done-button" disabled={saving}>
           {saving ? 'Saving…' : 'Save search provider'}
@@ -3130,16 +3464,12 @@ function ProviderForm({
   const defaults = providerKinds.find((item) => item.kind === initialKind);
   const [kind, setKind] = useState<ProviderKind>(initialKind);
   const [name, setName] = useState(provider?.name ?? defaults?.name ?? '');
-  const [model, setModel] = useState(
-    provider?.model ?? defaults?.defaultModel ?? '',
-  );
+  const [model, setModel] = useState(provider?.model ?? defaults?.defaultModel ?? '');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '');
   const [customHeaders, setCustomHeaders] = useState('');
   const [enabled, setEnabled] = useState(provider?.enabled ?? true);
-  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(
-    provider?.allowPrivateNetwork ?? false,
-  );
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(provider?.allowPrivateNetwork ?? false);
   const [formError, setFormError] = useState('');
 
   function changeKind(nextKind: ProviderKind) {
@@ -3158,9 +3488,7 @@ function ProviderForm({
       try {
         const parsed: unknown = JSON.parse(customHeaders);
         if (!isStringRecord(parsed)) {
-          setFormError(
-            'Custom headers must be a JSON object with string values.',
-          );
+          setFormError('Custom headers must be a JSON object with string values.');
           return;
         }
         parsedHeaders = parsed;
@@ -3188,26 +3516,16 @@ function ProviderForm({
     <form className="provider-form" onSubmit={submit}>
       <div className="provider-form-heading">
         <div>
-          <span className="modal-kicker">
-            {provider ? 'EDIT PROVIDER' : 'NEW PROVIDER'}
-          </span>
+          <span className="modal-kicker">{provider ? 'EDIT PROVIDER' : 'NEW PROVIDER'}</span>
           <h3>{provider ? 'Update configuration' : 'Add a provider'}</h3>
         </div>
-        <button
-          type="button"
-          className="icon-button modal-close"
-          onClick={onCancel}
-          aria-label="Close provider form"
-        >
+        <button type="button" className="icon-button modal-close" onClick={onCancel} aria-label="Close provider form">
           <X size={16} />
         </button>
       </div>
       <label className="settings-field">
         Provider
-        <select
-          value={kind}
-          onChange={(event) => changeKind(event.target.value as ProviderKind)}
-        >
+        <select value={kind} onChange={(event) => changeKind(event.target.value as ProviderKind)}>
           {providerKinds.map((option) => (
             <option value={option.kind} key={option.kind}>
               {option.name}
@@ -3258,9 +3576,7 @@ function ProviderForm({
             />
             <span>
               Allow a local/private network endpoint
-              <small>
-                Only enable this for a self-hosted endpoint you trust.
-              </small>
+              <small>Only enable this for a self-hosted endpoint you trust.</small>
             </span>
           </label>
         </>
@@ -3296,23 +3612,12 @@ function ProviderForm({
         />
       </label>
       <label className="private-network-option enabled-option">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-        />
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
         <span>Enable this provider</span>
       </label>
-      {(formError || error) && (
-        <div className="settings-error">{formError || error}</div>
-      )}
+      {(formError || error) && <div className="settings-error">{formError || error}</div>}
       <div className="provider-form-actions">
-        <button
-          type="button"
-          className="provider-action"
-          onClick={onCancel}
-          disabled={saving}
-        >
+        <button type="button" className="provider-action" onClick={onCancel} disabled={saving}>
           Cancel
         </button>
         <button type="submit" className="done-button" disabled={saving}>

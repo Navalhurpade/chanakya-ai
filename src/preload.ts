@@ -63,8 +63,32 @@ import {
   skillUninstallInputSchema,
   skillUninstallResultSchema,
 } from './shared/skill-contracts';
+import { windowChannels } from './shared/window-contracts';
 
 const api: DesktopApi = {
+  windowControls: {
+    minimize: async () => {
+      await ipcRenderer.invoke(windowChannels.minimize);
+    },
+    toggleMaximize: async () =>
+      Boolean(await ipcRenderer.invoke(windowChannels.toggleMaximize)),
+    isMaximized: async () =>
+      Boolean(await ipcRenderer.invoke(windowChannels.isMaximized)),
+    close: async () => {
+      await ipcRenderer.invoke(windowChannels.close);
+    },
+    onMaximizeChange: (listener) => {
+      const handler = (_event: IpcRendererEvent, isMaximized: unknown) => {
+        if (typeof isMaximized !== 'boolean') {
+          throw new Error('Invalid window maximized state received.');
+        }
+        listener(isMaximized);
+      };
+      ipcRenderer.on(windowChannels.maximizeChanged, handler);
+      return () =>
+        ipcRenderer.removeListener(windowChannels.maximizeChanged, handler);
+    },
+  },
   chat: {
     sendMessage: async (input) => {
       acceptedChatRunSchema.parse(

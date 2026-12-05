@@ -80,7 +80,8 @@ Available tools include:
 - Built-in skill packages are read-only resources under `resources/skills` in packaged builds and `skills/` in development.
 - User-installed skill packages are copied intact into Electron's user-data `skills/` directory; installation metadata and enabled state are stored in the versioned `skills-manifest.json`.
 - Skill packages are validated from their `SKILL.md` frontmatter and filesystem structure. Scripts are never executed during installation, discovery, or validation.
-- Built-in skills can be enabled or disabled but cannot be uninstalled. This storage foundation intentionally does not activate skills automatically or provide a Skills Manager UI.
+- Enabled skills are offered to Agent mode. The agent loads relevant instructions through `use_skill`; the Run monitor shows loaded skills and identifies skill scripts called through the terminal. Scripts still follow the conversation's terminal permission policy.
+- Built-in skills can be enabled or disabled but cannot be uninstalled.
 
 ### Security and execution boundaries
 

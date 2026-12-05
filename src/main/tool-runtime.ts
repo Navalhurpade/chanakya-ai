@@ -31,6 +31,7 @@ import {
 import type { DesktopTerminalRuntime } from './terminal-runtime';
 import { executeFileTool } from './file-runtime';
 import type { MemoryStore } from './memory-store';
+import type { SkillStore } from './skill-store';
 
 type SearchProviderLoader = () => Promise<StoredSearchProvider>;
 type TodoItem = {
@@ -47,10 +48,18 @@ export function createDesktopToolRuntime(
   terminalRuntime: DesktopTerminalRuntime,
   loadSearchProvider: SearchProviderLoader,
   memoryStore: MemoryStore,
+  skillStore?: SkillStore,
 ): ToolRuntime {
   const todoLists = new Map<string, ConversationTodoList>();
 
   return {
+    async getAvailableSkills() {
+      return skillStore ? skillStore.listEnabledSkills() : [];
+    },
+    async loadEnabledSkill(id) {
+      if (!skillStore) throw new Error('Skill loading is unavailable.');
+      return skillStore.loadEnabledSkill(id);
+    },
     async execute(
       invocation: ToolInvocation,
       context: ToolExecutionContext,

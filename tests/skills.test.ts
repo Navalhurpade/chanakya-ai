@@ -146,6 +146,37 @@ test('discovers and toggles built-ins without permitting uninstall', async () =>
   );
 });
 
+test('exposes enabled skills and their scripts to the agent only when loaded', async () => {
+  const { userData, packages, store } = await createFixture();
+  const source = path.join(packages, 'writer');
+  await createPackage(source, 'writer', {
+    description: 'Creates documents.',
+  });
+  await mkdir(path.join(source, 'scripts'));
+  await writeFile(path.join(source, 'scripts', 'build-doc.py'), 'print("ok")');
+  await store.installPackage(source);
+
+  assert.deepEqual(await store.listEnabledSkills(), [
+    {
+      id: 'writer',
+      name: 'writer',
+      description: 'Creates documents.',
+    },
+  ]);
+  const loaded = await store.loadEnabledSkill('writer');
+  assert.match(loaded.instructions, /# writer/);
+  assert.deepEqual(loaded.scripts, [
+    path.join(userData, 'skills', 'writer', 'scripts', 'build-doc.py'),
+  ]);
+
+  await store.setEnabled('writer', false);
+  assert.deepEqual(await store.listEnabledSkills(), []);
+  await assert.rejects(
+    store.loadEnabledSkill('writer'),
+    /not enabled and valid/,
+  );
+});
+
 test('rejects duplicate IDs, invalid packages, and traversal IDs', async () => {
   const { packages, store } = await createFixture();
   const first = path.join(packages, 'first');

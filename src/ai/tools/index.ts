@@ -1,15 +1,27 @@
 import { tool, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { NODES, type ToolPermissionMode } from '../../shared/chat-contracts';
+import {
+  AGENT_MODE_SUGGESTION_QUESTION_ID,
+  NODES,
+  type ToolPermissionMode,
+} from '../../shared/chat-contracts';
 import type {
   ToolApprovalRequester,
   ToolRuntime,
   UserQuestionRequester,
 } from '../../shared/tools-contracts';
 import {
+  agentModeSuggestionToolInputSchema,
+  agentModeSuggestionToolOutputSchema,
+} from './agent-mode-suggestion.tool';
+import {
   askUserToolInputSchema,
   askUserToolOutputSchema,
 } from './ask-user.tool';
+import {
+  generatedFileInputSchema,
+  generatedFileOutputSchema,
+} from '../../shared/generated-file-contracts';
 import {
   environmentToolInputSchema,
   environmentToolOutputSchema,
@@ -44,6 +56,10 @@ import {
   memoryUpdateToolInputSchema,
   memoryUpdateToolOutputSchema,
 } from './memory.tool';
+import {
+  useSkillToolInputSchema,
+  useSkillToolOutputSchema,
+} from './use-skill.tool';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -98,6 +114,70 @@ const toolsRegistry = {
               conversationId: context.conversationId,
             },
           ),
+        }),
+      }),
+  },
+  suggest_agent_mode: {
+    scopes: ['chat'],
+    nodes: [NODES.ask],
+    create: (context: ToolRegistryContext) =>
+      tool({
+        description:
+          'Suggest continuing in Agent mode when the task needs workspace changes or would benefit from active tool use. Write a brief, task-specific explanation of what you can do next. This tool pauses and waits for the user to choose Continue in Agent mode or Stay in Ask mode. Do not continue generating until they choose, and do not ask again for the same request if they stay in Ask mode.',
+        inputSchema: agentModeSuggestionToolInputSchema,
+        outputSchema: agentModeSuggestionToolOutputSchema,
+        execute: async ({ message }, options) => {
+          const answers = await context.requestUserQuestions(
+            {
+              requestId: options.toolCallId,
+              questions: [
+                {
+                  id: AGENT_MODE_SUGGESTION_QUESTION_ID,
+                  type: 'single-choice',
+                  prompt: message,
+                  required: true,
+                  description:
+                    'Choose how you would like Chanakya to continue.',
+                  options: [
+                    {
+                      value: 'continue-in-agent',
+                      label: 'Continue in Agent mode',
+                    },
+                    { value: 'stay-in-ask', label: 'Stay in Ask mode' },
+                  ],
+                },
+              ],
+            },
+            {
+              signal: options.abortSignal ?? context.signal,
+              runId: context.runId,
+              conversationId: context.conversationId,
+            },
+          );
+          const answer = answers.find(
+            ({ questionId }) =>
+              questionId === AGENT_MODE_SUGGESTION_QUESTION_ID,
+          )?.value;
+          if (answer !== 'continue-in-agent' && answer !== 'stay-in-ask') {
+            throw new Error('The Agent mode suggestion returned no decision.');
+          }
+          return { decision: answer };
+        },
+      }),
+  },
+  create_downloadable_file: {
+    scopes: ['chat'],
+    nodes: [NODES.ask, NODES.executor],
+    create: () =>
+      tool({
+        description:
+          'Create a standalone text-based deliverable (such as Markdown, CSV, JSON, HTML, or source code) and show it in chat for the user to download. This does not write to the workspace; use file tools for project changes. Provide a safe filename with extension, matching MIME type, and complete content (up to 16,000 characters).',
+        inputSchema: generatedFileInputSchema,
+        outputSchema: generatedFileOutputSchema,
+        execute: async ({ filename, content, contentType }) => ({
+          filename,
+          contentType,
+          bytes: Buffer.byteLength(content, 'utf8'),
         }),
       }),
   },
@@ -166,6 +246,25 @@ const toolsRegistry = {
         todoToolOutputSchema,
         context,
       ),
+  },
+  use_skill: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      tool({
+        description:
+          'Load the task-specific instructions for one enabled skill. Use this when an available skill matches the user request. The result may list helper script paths; run a script only when the skill instructions require it and the permission policy allows the terminal action.',
+        inputSchema: useSkillToolInputSchema,
+        outputSchema: useSkillToolOutputSchema,
+        execute: async ({ skill_id }) => {
+          if (!context.runtime.loadEnabledSkill) {
+            throw new Error('Skill loading is unavailable.');
+          }
+          return useSkillToolOutputSchema.parse(
+            await context.runtime.loadEnabledSkill(skill_id),
+          );
+        },
+      }),
   },
   terminal: {
     scopes: ['chat'],

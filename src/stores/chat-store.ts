@@ -29,6 +29,7 @@ export type ChatMessage = {
 
 export type Conversation = {
   id: string;
+  updatedAt?: number;
   model: string | null;
   providerId?: string;
   toolPermissionMode?: ToolPermissionMode;
@@ -182,6 +183,7 @@ export const useChatStore = create<ChatStore>()(
           };
           const nextConversation: Conversation = {
             ...current,
+            updatedAt: Date.now(),
             ...(provider
               ? { providerId: provider.id, model: provider.model }
               : {}),

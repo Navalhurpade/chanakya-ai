@@ -8,6 +8,7 @@ import {
   skillRecordSchema,
   type SkillRecord,
 } from '../shared/skill-contracts';
+import type { AvailableSkill, LoadedSkill } from '../shared/tools-contracts';
 import { SkillValidationError, validateSkillPackage } from './skill-validator';
 
 const manifestVersion = 1;
@@ -80,6 +81,52 @@ export class SkillStore {
 
   async list(): Promise<SkillRecord[]> {
     return this.withLock(async () => this.listUnlocked());
+  }
+
+  async listEnabledSkills(): Promise<AvailableSkill[]> {
+    return (await this.list())
+      .filter((skill) => skill.enabled && skill.validationStatus === 'valid')
+      .map(({ id, name, description }) => ({ id, name, description }));
+  }
+
+  async loadEnabledSkill(id: string): Promise<LoadedSkill> {
+    const skillId = skillIdSchema.parse(id);
+    return this.withLock(async () => {
+      const skill = (await this.listUnlocked()).find(
+        (item) => item.id === skillId,
+      );
+      if (!skill) throw new Error(`Skill "${skillId}" was not found.`);
+      if (!skill.enabled || skill.validationStatus !== 'valid') {
+        throw new Error(`Skill "${skillId}" is not enabled and valid.`);
+      }
+
+      const skillsDirectory =
+        skill.source === 'builtin'
+          ? this.builtinSkillsDirectory
+          : this.userSkillsDirectory;
+      const packageDirectory = safeChildPath(
+        skillsDirectory,
+        skill.installationPath,
+      );
+      await validateSkillPackage(packageDirectory, skill.id);
+      const instructions = await fs.readFile(
+        path.join(packageDirectory, 'SKILL.md'),
+        'utf8',
+      );
+      const scriptsDirectory = path.join(packageDirectory, 'scripts');
+      const scripts = await this.listScripts(
+        scriptsDirectory,
+        packageDirectory,
+      );
+
+      return {
+        id: skill.id,
+        name: skill.name,
+        description: skill.description,
+        instructions: instructions.slice(0, 40_000),
+        scripts: scripts.slice(0, 100),
+      };
+    });
   }
 
   async installPackage(sourceDirectory: string): Promise<SkillRecord> {
@@ -231,6 +278,33 @@ export class SkillStore {
     } finally {
       release();
     }
+  }
+
+  private async listScripts(
+    directory: string,
+    packageDirectory: string,
+  ): Promise<string[]> {
+    let entries;
+    try {
+      entries = await fs.readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if (isMissingFile(error)) return [];
+      throw error;
+    }
+
+    const scripts: string[] = [];
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const entryPath = safeChildPath(
+        packageDirectory,
+        path.relative(packageDirectory, path.join(directory, entry.name)),
+      );
+      if (entry.isDirectory()) {
+        scripts.push(...(await this.listScripts(entryPath, packageDirectory)));
+      } else if (entry.isFile()) {
+        scripts.push(entryPath);
+      }
+    }
+    return scripts;
   }
 
   private async listUnlocked(): Promise<SkillRecord[]> {

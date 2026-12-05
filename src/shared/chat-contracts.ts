@@ -12,6 +12,8 @@ export const chatChannels = {
   event: 'chat:event',
 } as const;
 
+export const AGENT_MODE_SUGGESTION_QUESTION_ID = 'agent-mode-choice';
+
 export const chatModeSchema = z.union([z.literal('ask'), z.literal('agent')]);
 export const toolPermissionModeSchema = z.enum([
   'ask',

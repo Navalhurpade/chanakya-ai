@@ -16,11 +16,24 @@ export type ToolExecutionResult = {
   output: unknown;
 };
 
+export type AvailableSkill = {
+  id: string;
+  name: string;
+  description: string;
+};
+
+export type LoadedSkill = AvailableSkill & {
+  instructions: string;
+  scripts: string[];
+};
+
 export interface ToolRuntime {
   execute(
     invocation: ToolInvocation,
     context: ToolExecutionContext,
   ): Promise<ToolExecutionResult>;
+  getAvailableSkills?(): Promise<AvailableSkill[]>;
+  loadEnabledSkill?(id: string): Promise<LoadedSkill>;
   getConversationContext?(
     conversationId: string,
     latestUserMessage: string,

@@ -194,6 +194,10 @@ export function createAgentService(
     try {
       publish({ type: 'message-started', ...eventBase });
       const provider = await loadProvider(input.providerId);
+      const availableSkills =
+        input.mode === 'agent'
+          ? ((await toolRuntime.getAvailableSkills?.()) ?? [])
+          : [];
       await generate(input.messages, provider, {
         mode: input.mode,
         internetEnabled: input.internetEnabled,
@@ -222,6 +226,7 @@ export function createAgentService(
             ...eventBase,
             stepCount: ++completedStepCount,
           }),
+        availableSkills,
       });
 
       publish({

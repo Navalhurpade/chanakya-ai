@@ -12,6 +12,7 @@ import {
 import type { StoredProvider } from '../shared/provider-contracts';
 import { getLanguageModel } from '../model-manager';
 import type {
+  AvailableSkill,
   ToolApprovalDecision,
   ToolApprovalRequest,
   ToolExecutionContext,
@@ -43,6 +44,7 @@ export type GenerateResponseOptions = {
   onToolActivity: (activity: ToolActivity) => void;
   onReasoningActivity: (activity: ReasoningSegment) => void;
   onAgentStepCompleted: () => void;
+  availableSkills: AvailableSkill[];
   toolRuntime: ToolRuntime;
   requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
   requestUserQuestions: UserQuestionRequester;

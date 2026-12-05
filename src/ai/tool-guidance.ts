@@ -8,6 +8,7 @@ export const EXECUTOR_TOOL_INVENTORY = `Executor tool inventory:
 - Read-only: get_environment, list_files, read_file, search_web, scrape_web, memory_search.
 - Task checklist: manage_todo, scoped to the conversation and automatically included in future turns while unfinished.
 - Actions: terminal, edit_file, write_file, memory_save, memory_update, memory_delete.
+- Downloads: create_downloadable_file for standalone generated text files; it never writes to the workspace.
 - User clarification: ask_user, which pauses execution until the user submits structured answers.
 - Use list_files/read_file to inspect repository content, edit_file for precise existing-source changes, and write_file only for new files or supported configuration files.`;
 

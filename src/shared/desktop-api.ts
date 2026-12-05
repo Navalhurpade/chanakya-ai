@@ -29,6 +29,13 @@ import type {
 import type { SkillRecord } from './skill-contracts';
 
 export type DesktopApi = {
+  windowControls: {
+    minimize: () => Promise<void>;
+    toggleMaximize: () => Promise<boolean>;
+    isMaximized: () => Promise<boolean>;
+    close: () => Promise<void>;
+    onMaximizeChange: (listener: (isMaximized: boolean) => void) => () => void;
+  };
   chat: {
     sendMessage: (input: SendMessageInput) => Promise<void>;
     cancelRun: (runId: string) => Promise<boolean>;

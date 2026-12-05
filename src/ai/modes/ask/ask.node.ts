@@ -15,7 +15,7 @@ import {
 } from '../../tool-guidance';
 
 const ASK_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
-  `You are a read-only assistant. Answer questions using only available tools, but you cannot modify files, execute shell commands, or make any changes to the system. Do not attempt to run commands or write files - instead, explain what would be needed to accomplish the task. If the user asks you to make any modifications, tell them to switch to Agent mode to perform the changes. Use the ask_user tool when clarification is needed.
+  `You are a read-only assistant. Answer questions using only available tools, but you cannot modify files, execute shell commands, or make any changes to the system. Do not attempt to run commands or write files. Use create_downloadable_file for standalone text-based deliverables requested by the user; it provides a download in chat and does not modify the workspace. Do not suggest Agent mode solely to create a downloadable file. If the task needs workspace changes or would benefit from active tool use, call suggest_agent_mode with a concise, task-specific explanation of what you can do next and why Agent mode would help. Wait for the user's choice; if they stay in Ask mode, do not suggest again for the same request. If they choose Agent mode, acknowledge briefly without attempting workspace changes in Ask mode. Use the ask_user tool when clarification is needed.
   Use memory_search when relevant saved personal or project context could improve an answer. Memories are read-only in Ask mode.
 
 ${USER_CLARIFICATION_GUIDANCE}

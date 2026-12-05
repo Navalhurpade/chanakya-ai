@@ -1,5 +1,5 @@
 import './main/load-env';
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
@@ -18,6 +18,7 @@ import {
 import { DesktopTerminalRuntime } from './main/terminal-runtime';
 import { registerTerminalIpc } from './main/terminal-ipc';
 import { createDesktopToolRuntime } from './main/tool-runtime';
+import { windowChannels } from './shared/window-contracts';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -36,12 +37,21 @@ const createWindow = () => {
     minHeight: 580,
     title: 'Chanakya',
     backgroundColor: '#0b0e0d',
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  const publishMaximizeState = () => {
+    mainWindow.webContents.send(
+      windowChannels.maximizeChanged,
+      mainWindow.isMaximized(),
+    );
+  };
+  mainWindow.on('maximize', publishMaximizeState);
+  mainWindow.on('unmaximize', publishMaximizeState);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, destination) => {
     const allowed = MAIN_WINDOW_VITE_DEV_SERVER_URL
@@ -62,6 +72,7 @@ const createWindow = () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   const isTrustedRendererSender = (senderId) => {
     const window = BrowserWindow.getAllWindows().find(
       (candidate) => candidate.webContents.id === senderId,
@@ -85,6 +96,31 @@ app.whenReady().then(() => {
       ).href
     );
   };
+  const getTrustedWindow = (event) => {
+    if (!isTrustedRendererSender(event.sender.id)) {
+      throw new Error('Untrusted renderer requested a window action.');
+    }
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) {
+      throw new Error('The requesting window is no longer available.');
+    }
+    return window;
+  };
+  ipcMain.handle(windowChannels.minimize, (event) => {
+    getTrustedWindow(event).minimize();
+  });
+  ipcMain.handle(windowChannels.toggleMaximize, (event) => {
+    const window = getTrustedWindow(event);
+    if (window.isMaximized()) window.unmaximize();
+    else window.maximize();
+    return window.isMaximized();
+  });
+  ipcMain.handle(windowChannels.isMaximized, (event) =>
+    getTrustedWindow(event).isMaximized(),
+  );
+  ipcMain.handle(windowChannels.close, (event) => {
+    getTrustedWindow(event).close();
+  });
   let memoryStore;
   try {
     memoryStore = new MemoryStore(
@@ -100,23 +136,24 @@ app.whenReady().then(() => {
   }
 
   const terminalRuntime = new DesktopTerminalRuntime();
-  const agent = createAgentService(
-    loadProviderForChat,
-    createDesktopToolRuntime(
-      terminalRuntime,
-      loadSearchProviderForTool,
-      memoryStore,
-    ),
-  );
-  registerProviderIpc(isTrustedRendererSender);
-  registerSearchProviderIpc(isTrustedRendererSender);
-  registerMemoryIpc(memoryStore, isTrustedRendererSender);
   const skillStore = new SkillStore(
     app.isPackaged
       ? path.join(process.resourcesPath, 'skills')
       : path.join(app.getAppPath(), 'skills'),
     app.getPath('userData'),
   );
+  const agent = createAgentService(
+    loadProviderForChat,
+    createDesktopToolRuntime(
+      terminalRuntime,
+      loadSearchProviderForTool,
+      memoryStore,
+      skillStore,
+    ),
+  );
+  registerProviderIpc(isTrustedRendererSender);
+  registerSearchProviderIpc(isTrustedRendererSender);
+  registerMemoryIpc(memoryStore, isTrustedRendererSender);
   registerSkillsIpc(skillStore, isTrustedRendererSender);
   registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
