@@ -32,6 +32,9 @@ import type { DesktopTerminalRuntime } from './terminal-runtime';
 import { executeFileTool } from './file-runtime';
 import type { MemoryStore } from './memory-store';
 import type { SkillStore } from './skill-store';
+import type { McpClientManager } from './mcp-client-manager';
+import type { McpMarketplaceInstaller } from './mcp-installer';
+import type { McpServerLookupService } from './mcp-lookup';
 
 type SearchProviderLoader = () => Promise<StoredSearchProvider>;
 type TodoItem = {
@@ -49,10 +52,34 @@ export function createDesktopToolRuntime(
   loadSearchProvider: SearchProviderLoader,
   memoryStore: MemoryStore,
   skillStore?: SkillStore,
+  mcpClientManager?: McpClientManager,
+  mcpLookup?: McpServerLookupService,
+  mcpInstaller?: McpMarketplaceInstaller,
 ): ToolRuntime {
   const todoLists = new Map<string, ConversationTodoList>();
 
   return {
+    getAvailableMcpTools() {
+      return mcpClientManager?.getAvailableTools() ?? [];
+    },
+    async executeMcpTool(toolId, input, context) {
+      if (!mcpClientManager) {
+        throw new Error('MCP tool execution is unavailable.');
+      }
+      return mcpClientManager.executeTool(toolId, input, context);
+    },
+    async findMcpServer(query) {
+      if (!mcpLookup) {
+        throw new Error('MCP server lookup is unavailable.');
+      }
+      return mcpLookup.find(query);
+    },
+    async installMcpServer(input) {
+      if (!mcpInstaller) {
+        throw new Error('MCP server installation is unavailable.');
+      }
+      return mcpInstaller.installFromAgentTool(input);
+    },
     async getAvailableSkills() {
       return skillStore ? skillStore.listEnabledSkills() : [];
     },

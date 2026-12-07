@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { z } from 'zod';
 import {
   ipcChannels,
   providerIdInputSchema,
@@ -64,6 +65,30 @@ import {
   skillUninstallResultSchema,
 } from './shared/skill-contracts';
 import { windowChannels } from './shared/window-contracts';
+import {
+  addMcpServerInputSchema,
+  browseMcpMarketplaceInputSchema,
+  browseMcpMarketplaceResultSchema,
+  getMcpMarketplaceServerInputSchema,
+  getMcpPromptInputSchema,
+  installMcpMarketplaceServerInputSchema,
+  installMcpMarketplaceServerResultSchema,
+  listMcpPromptsInputSchema,
+  listMcpResourcesInputSchema,
+  mcpChannels,
+  mcpGetPromptResultSchema,
+  mcpMarketplaceServerSchema,
+  mcpPromptSchema,
+  mcpResourceContentsSchema,
+  mcpResourceSchema,
+  mcpServerIdInputSchema,
+  mcpServerListResultSchema,
+  openExternalUrlInputSchema,
+  readMcpResourceInputSchema,
+  setMcpServerEnabledInputSchema,
+  setMcpToolEnabledInputSchema,
+  updateMcpServerInputSchema,
+} from './shared/mcp-contracts';
 
 const api: DesktopApi = {
   windowControls: {
@@ -242,6 +267,132 @@ const api: DesktopApi = {
         ),
       );
     },
+  },
+  mcp: {
+    listServers: async () =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(mcpChannels.listServers),
+      ),
+    addServer: async (input) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.addServer,
+          addMcpServerInputSchema.parse(input),
+        ),
+      ),
+    updateServer: async (input) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.updateServer,
+          updateMcpServerInputSchema.parse(input),
+        ),
+      ),
+    removeServer: async (id) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.removeServer,
+          mcpServerIdInputSchema.parse({ id }),
+        ),
+      ),
+    setServerEnabled: async (id, enabled) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.setServerEnabled,
+          setMcpServerEnabledInputSchema.parse({ id, enabled }),
+        ),
+      ),
+    connectServer: async (id) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.connectServer,
+          mcpServerIdInputSchema.parse({ id }),
+        ),
+      ),
+    disconnectServer: async (id) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.disconnectServer,
+          mcpServerIdInputSchema.parse({ id }),
+        ),
+      ),
+    restartServer: async (id) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.restartServer,
+          mcpServerIdInputSchema.parse({ id }),
+        ),
+      ),
+    setToolEnabled: async (serverId, toolName, enabled) =>
+      mcpServerListResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.setToolEnabled,
+          setMcpToolEnabledInputSchema.parse({ serverId, toolName, enabled }),
+        ),
+      ),
+    listResources: async (serverId) =>
+      z
+        .array(mcpResourceSchema)
+        .parse(
+          await ipcRenderer.invoke(
+            mcpChannels.listResources,
+            listMcpResourcesInputSchema.parse({ serverId }),
+          ),
+        ),
+    readResource: async (serverId, uri) =>
+      mcpResourceContentsSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.readResource,
+          readMcpResourceInputSchema.parse({ serverId, uri }),
+        ),
+      ),
+    listPrompts: async (serverId) =>
+      z
+        .array(mcpPromptSchema)
+        .parse(
+          await ipcRenderer.invoke(
+            mcpChannels.listPrompts,
+            listMcpPromptsInputSchema.parse({ serverId }),
+          ),
+        ),
+    getPrompt: async (serverId, name, promptArgs) =>
+      mcpGetPromptResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.getPrompt,
+          getMcpPromptInputSchema.parse({
+            serverId,
+            name,
+            arguments: promptArgs,
+          }),
+        ),
+      ),
+    browseMarketplace: async (input) =>
+      browseMcpMarketplaceResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.browseMarketplace,
+          browseMcpMarketplaceInputSchema.parse(input ?? {}),
+        ),
+      ),
+    getMarketplaceServer: async (input) =>
+      mcpMarketplaceServerSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.getMarketplaceServer,
+          getMcpMarketplaceServerInputSchema.parse(input),
+        ),
+      ),
+    installMarketplaceServer: async (input) =>
+      installMcpMarketplaceServerResultSchema.parse(
+        await ipcRenderer.invoke(
+          mcpChannels.installMarketplaceServer,
+          installMcpMarketplaceServerInputSchema.parse(input),
+        ),
+      ),
+    openExternalUrl: async (url) =>
+      Boolean(
+        await ipcRenderer.invoke(
+          mcpChannels.openExternalUrl,
+          openExternalUrlInputSchema.parse({ url }),
+        ),
+      ),
   },
   attachments: {
     pickFiles: async () =>

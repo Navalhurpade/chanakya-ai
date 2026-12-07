@@ -27,6 +27,23 @@ import type {
   TerminalSessionResult,
 } from './terminal-contracts';
 import type { SkillRecord } from './skill-contracts';
+import type {
+  AddMcpServerInput,
+  BrowseMcpMarketplaceInput,
+  BrowseMcpMarketplaceResult,
+  GetMcpMarketplaceServerInput,
+  InstallMcpMarketplaceServerInput,
+  InstallMcpMarketplaceServerResult,
+  McpGetPromptResult,
+  McpMarketplaceServer,
+  McpPrompt,
+  McpPromptMessage,
+  McpResource,
+  McpResourceContents,
+  McpResourceTemplate,
+  McpServerRecord,
+  UpdateMcpServerInput,
+} from './mcp-contracts';
 
 export type DesktopApi = {
   windowControls: {
@@ -69,6 +86,45 @@ export type DesktopApi = {
     install: () => Promise<SkillRecord | null>;
     setEnabled: (id: string, enabled: boolean) => Promise<SkillRecord>;
     uninstall: (id: string) => Promise<void>;
+  };
+  mcp: {
+    listServers: () => Promise<McpServerRecord[]>;
+    addServer: (input: AddMcpServerInput) => Promise<McpServerRecord[]>;
+    updateServer: (input: UpdateMcpServerInput) => Promise<McpServerRecord[]>;
+    removeServer: (id: string) => Promise<McpServerRecord[]>;
+    setServerEnabled: (
+      id: string,
+      enabled: boolean,
+    ) => Promise<McpServerRecord[]>;
+    connectServer: (id: string) => Promise<McpServerRecord[]>;
+    disconnectServer: (id: string) => Promise<McpServerRecord[]>;
+    restartServer: (id: string) => Promise<McpServerRecord[]>;
+    setToolEnabled: (
+      serverId: string,
+      toolName: string,
+      enabled: boolean,
+    ) => Promise<McpServerRecord[]>;
+    listResources: (serverId: string) => Promise<McpResource[]>;
+    readResource: (
+      serverId: string,
+      uri: string,
+    ) => Promise<McpResourceContents>;
+    listPrompts: (serverId: string) => Promise<McpPrompt[]>;
+    getPrompt: (
+      serverId: string,
+      name: string,
+      promptArgs?: Record<string, string>,
+    ) => Promise<McpGetPromptResult>;
+    browseMarketplace: (
+      input?: BrowseMcpMarketplaceInput,
+    ) => Promise<BrowseMcpMarketplaceResult>;
+    getMarketplaceServer: (
+      input: GetMcpMarketplaceServerInput,
+    ) => Promise<McpMarketplaceServer>;
+    installMarketplaceServer: (
+      input: InstallMcpMarketplaceServerInput,
+    ) => Promise<InstallMcpMarketplaceServerResult>;
+    openExternalUrl: (url: string) => Promise<boolean>;
   };
   attachments: {
     pickFiles: () => Promise<AttachedFile[]>;

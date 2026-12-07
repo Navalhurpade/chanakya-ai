@@ -1,4 +1,9 @@
-import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
+import {
+  registerTelemetry,
+  stepCountIs,
+  streamText,
+  type ModelMessage,
+} from 'ai';
 import {
   NODES,
   type AgentStage,
@@ -21,7 +26,11 @@ import type {
 } from '../shared/tools-contracts';
 import { runAgentUnified } from './modes/agent/graph.node';
 import { runAsk } from './modes/ask/ask.node';
-import { getToolsForNode, type ToolNode } from './tools';
+import {
+  getToolsForNode,
+  redactToolInputForDisplay,
+  type ToolNode,
+} from './tools';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
 registerTelemetry(
@@ -46,11 +55,17 @@ export type GenerateResponseOptions = {
   onAgentStepCompleted: () => void;
   availableSkills: AvailableSkill[];
   toolRuntime: ToolRuntime;
-  requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
+  requestToolApproval: (
+    request: ToolApprovalRequest,
+    context: ToolExecutionContext,
+  ) => Promise<ToolApprovalDecision>;
   requestUserQuestions: UserQuestionRequester;
 };
 
-function ensureGooglePromptEndsWithUser(messages: ModelMessage[], _node: ToolNode): ModelMessage[] {
+function ensureGooglePromptEndsWithUser(
+  messages: ModelMessage[],
+  _node: ToolNode,
+): ModelMessage[] {
   if (messages.at(-1)?.role !== 'assistant') return messages;
 
   const continuation = 'Continue with the requested task.';
@@ -84,8 +99,13 @@ export async function generateModelResponse(
     internetEnabled: options.internetEnabled,
     toolPermissionMode: options.toolPermissionMode,
   });
-  const promptMessages = provider.kind === 'google' ? ensureGooglePromptEndsWithUser(messages, node) : messages;
-  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+  const promptMessages =
+    provider.kind === 'google'
+      ? ensureGooglePromptEndsWithUser(messages, node)
+      : messages;
+  const latestUserMessage =
+    [...messages].reverse().find((message) => message.role === 'user')
+      ?.content ?? '';
   const conversationContext = options.toolRuntime.getConversationContext?.(
     options.conversationId,
     typeof latestUserMessage === 'string' ? latestUserMessage : '',
@@ -93,7 +113,9 @@ export async function generateModelResponse(
 
   const result = streamText({
     model: getLanguageModel(provider),
-    system: conversationContext ? `${systemPrompt}\n\n${conversationContext}` : systemPrompt,
+    system: conversationContext
+      ? `${systemPrompt}\n\n${conversationContext}`
+      : systemPrompt,
     messages: promptMessages,
     abortSignal: options.signal,
     tools,
@@ -141,7 +163,12 @@ export async function generateModelResponse(
     });
   };
   const appendReasoning = (providerId: string, text: string) => {
-    if (!activeReasoning || activeReasoning.providerId !== providerId || activeReasoning.truncated) return;
+    if (
+      !activeReasoning ||
+      activeReasoning.providerId !== providerId ||
+      activeReasoning.truncated
+    )
+      return;
 
     const truncationNotice = '\n[Reasoning text truncated.]';
     const updatedText = activeReasoning.text + text;
@@ -150,13 +177,19 @@ export async function generateModelResponse(
       return;
     }
 
-    activeReasoning.text = updatedText.slice(0, reasoningTextLimit - truncationNotice.length) + truncationNotice;
+    activeReasoning.text =
+      updatedText.slice(0, reasoningTextLimit - truncationNotice.length) +
+      truncationNotice;
     activeReasoning.truncated = true;
   };
 
   try {
     for await (const part of result.fullStream) {
-      if (part.type !== 'reasoning-start' && part.type !== 'reasoning-delta' && part.type !== 'reasoning-end') {
+      if (
+        part.type !== 'reasoning-start' &&
+        part.type !== 'reasoning-delta' &&
+        part.type !== 'reasoning-end'
+      ) {
         finishReasoning();
       }
 
@@ -183,7 +216,9 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'running',
-            input: formatToolValue(part.input),
+            input: formatToolValue(
+              redactToolInputForDisplay(part.toolName, part.input),
+            ),
           });
           break;
         case 'tool-result':
@@ -191,7 +226,9 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'complete',
-            input: formatToolValue(part.input),
+            input: formatToolValue(
+              redactToolInputForDisplay(part.toolName, part.input),
+            ),
             output: formatToolValue(part.output),
           });
           break;
@@ -200,7 +237,9 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'error',
-            input: formatToolValue(part.input),
+            input: formatToolValue(
+              redactToolInputForDisplay(part.toolName, part.input),
+            ),
             error: formatToolError(part.error),
           });
           break;
@@ -223,7 +262,10 @@ export async function generateModelResponse(
     ([name]) => name.toLowerCase() === 'x-routed-via',
   )?.[1];
   options.onModelInfo({
-    model: (bodyModel || responseMetadata.modelId || provider.model).slice(0, 160),
+    model: (bodyModel || responseMetadata.modelId || provider.model).slice(
+      0,
+      160,
+    ),
     ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
   });
   return response;
@@ -238,7 +280,8 @@ function formatToolValue(value: unknown): string {
 }
 
 function formatToolError(error: unknown): string {
-  const message = error instanceof Error ? error.message : formatToolValue(error);
+  const message =
+    error instanceof Error ? error.message : formatToolValue(error);
   return message.slice(0, 2_000);
 }
 

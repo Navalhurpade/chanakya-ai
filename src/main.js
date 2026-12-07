@@ -7,6 +7,12 @@ import { createAgentService } from './ai/agent-service';
 import { registerAttachmentIpc } from './main/attachment-ipc';
 import { registerChatIpc } from './main/chat-ipc';
 import { registerMemoryIpc } from './main/memory-ipc';
+import { registerMcpIpc } from './main/mcp-ipc';
+import { McpClientManager } from './main/mcp-client-manager';
+import { McpMarketplaceInstaller } from './main/mcp-installer';
+import { McpServerLookupService } from './main/mcp-lookup';
+import { McpRegistryClient } from './main/mcp-registry';
+import { McpStore } from './main/mcp-store';
 import { MemoryStore } from './main/memory-store';
 import { registerSkillsIpc } from './main/skills-ipc';
 import { SkillStore } from './main/skill-store';
@@ -71,7 +77,7 @@ const createWindow = () => {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const isTrustedRendererSender = (senderId) => {
     const window = BrowserWindow.getAllWindows().find(
@@ -136,6 +142,33 @@ app.whenReady().then(() => {
   }
 
   const terminalRuntime = new DesktopTerminalRuntime();
+  const mcpStore = new McpStore(app.getPath('userData'));
+  const mcpClientManager = new McpClientManager(undefined, undefined, mcpStore);
+  await mcpClientManager.initialize();
+  const mcpRegistry = new McpRegistryClient();
+  const mcpLookup = new McpServerLookupService(mcpRegistry, mcpClientManager);
+  const mcpInstaller = new McpMarketplaceInstaller(
+    app.getPath('userData'),
+    mcpRegistry,
+    mcpClientManager,
+  );
+
+  // Automatically connect enabled servers at application startup. This runs in
+  // the background so it does not block window creation. Opening Settings only
+  // lists servers and does not start any server process.
+  void (async () => {
+    for (const server of mcpClientManager
+      .listServers()
+      .filter((record) => record.enabled)) {
+      await mcpClientManager.connectServer(server.id).catch((error) => {
+        console.error(
+          `Failed to auto-connect MCP server "${server.name}":`,
+          error,
+        );
+      });
+    }
+  })();
+
   const skillStore = new SkillStore(
     app.isPackaged
       ? path.join(process.resourcesPath, 'skills')
@@ -149,16 +182,39 @@ app.whenReady().then(() => {
       loadSearchProviderForTool,
       memoryStore,
       skillStore,
+      mcpClientManager,
+      mcpLookup,
+      mcpInstaller,
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
   registerMemoryIpc(memoryStore, isTrustedRendererSender);
   registerSkillsIpc(skillStore, isTrustedRendererSender);
+  registerMcpIpc(mcpClientManager, isTrustedRendererSender, {
+    registry: mcpRegistry,
+    installer: mcpInstaller,
+  });
   registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
-  app.on('before-quit', () => memoryStore.close());
+  let shuttingDown = false;
+  app.on('before-quit', (event) => {
+    if (shuttingDown) return;
+    event.preventDefault();
+    shuttingDown = true;
+    void mcpClientManager.dispose().then(
+      () => {
+        memoryStore.close();
+        app.quit();
+      },
+      (error) => {
+        console.error('Failed to cleanly stop MCP servers:', error);
+        memoryStore.close();
+        app.quit();
+      },
+    );
+  });
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

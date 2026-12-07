@@ -1,4 +1,10 @@
 import type { UserQuestion, UserQuestionAnswer } from './chat-contracts';
+import type { McpToolRecord } from './mcp-contracts';
+import type {
+  FindMcpServerOutput,
+  InstallMcpServerInput,
+  InstallMcpServerOutput,
+} from '../ai/tools/mcp-install.tool';
 
 export type ToolExecutionContext = {
   signal: AbortSignal;
@@ -34,6 +40,16 @@ export interface ToolRuntime {
   ): Promise<ToolExecutionResult>;
   getAvailableSkills?(): Promise<AvailableSkill[]>;
   loadEnabledSkill?(id: string): Promise<LoadedSkill>;
+  getAvailableMcpTools?(): McpToolRecord[];
+  executeMcpTool?(
+    toolId: string,
+    input: unknown,
+    context: ToolExecutionContext,
+  ): Promise<unknown>;
+  findMcpServer?(query: string): Promise<FindMcpServerOutput>;
+  installMcpServer?(
+    input: InstallMcpServerInput,
+  ): Promise<InstallMcpServerOutput>;
   getConversationContext?(
     conversationId: string,
     latestUserMessage: string,
