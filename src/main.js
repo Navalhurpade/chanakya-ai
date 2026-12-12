@@ -17,6 +17,9 @@ import { MemoryStore } from './main/memory-store';
 import { registerSkillsIpc } from './main/skills-ipc';
 import { SkillStore } from './main/skill-store';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
+import { GoogleAuthService } from './main/google-auth-service';
+import { registerGoogleAuthIpc } from './main/google-auth-ipc';
+import { GoogleWorkspacePlugin } from './main/google-workspace-plugin';
 import {
   loadSearchProviderForTool,
   registerSearchProviderIpc,
@@ -141,10 +144,31 @@ app.whenReady().then(async () => {
     return;
   }
 
+  const googleAuthService = new GoogleAuthService({
+    userDataDir: app.getPath('userData'),
+  });
+  await googleAuthService.initialize();
+
   const terminalRuntime = new DesktopTerminalRuntime();
   const mcpStore = new McpStore(app.getPath('userData'));
-  const mcpClientManager = new McpClientManager(undefined, undefined, mcpStore);
+  const mcpClientManager = new McpClientManager(
+    undefined,
+    undefined,
+    mcpStore,
+    {
+      getAccessToken: (service) =>
+        googleAuthService.getWorkspaceAccessToken(service),
+      refreshAccessToken: (service) =>
+        googleAuthService.refreshWorkspaceAccessToken(service),
+    },
+  );
   await mcpClientManager.initialize();
+
+  const googleWorkspacePlugin = new GoogleWorkspacePlugin(
+    mcpClientManager,
+    googleAuthService,
+  );
+  await googleWorkspacePlugin.initialize();
   const mcpRegistry = new McpRegistryClient();
   const mcpLookup = new McpServerLookupService(mcpRegistry, mcpClientManager);
   const mcpInstaller = new McpMarketplaceInstaller(
@@ -188,6 +212,11 @@ app.whenReady().then(async () => {
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
+  registerGoogleAuthIpc(
+    googleAuthService,
+    googleWorkspacePlugin,
+    isTrustedRendererSender,
+  );
   registerSearchProviderIpc(isTrustedRendererSender);
   registerMemoryIpc(memoryStore, isTrustedRendererSender);
   registerSkillsIpc(skillStore, isTrustedRendererSender);
@@ -203,6 +232,8 @@ app.whenReady().then(async () => {
     if (shuttingDown) return;
     event.preventDefault();
     shuttingDown = true;
+    googleWorkspacePlugin.dispose();
+    googleAuthService.dispose();
     void mcpClientManager.dispose().then(
       () => {
         memoryStore.close();

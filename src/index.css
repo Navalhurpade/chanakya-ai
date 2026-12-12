@@ -107,13 +107,7 @@ body {
   margin: 0;
   overflow: hidden;
   color: var(--text);
-  background:
-    radial-gradient(
-      ellipse at 68% 12%,
-      rgba(10, 52, 33, 0.15),
-      transparent 34%
-    ),
-    var(--surface);
+  background: radial-gradient(ellipse at 68% 12%, rgba(10, 52, 33, 0.15), transparent 34%), var(--surface);
 }
 
 #app {
@@ -1112,11 +1106,7 @@ kbd {
   padding: 9px 11px;
   border: 1px solid rgba(224, 240, 232, 0.075);
   border-radius: 9px;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.035),
-    rgba(255, 255, 255, 0.014)
-  );
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.014));
   cursor: pointer;
   text-align: left;
   transition:
@@ -1214,11 +1204,7 @@ kbd {
   padding: 12px 13px 9px;
   border: 1px solid rgba(218, 239, 226, 0.12);
   border-radius: 12px;
-  background: linear-gradient(
-    145deg,
-    rgba(25, 32, 28, 0.98),
-    rgba(17, 22, 19, 0.98)
-  );
+  background: linear-gradient(145deg, rgba(25, 32, 28, 0.98), rgba(17, 22, 19, 0.98));
   box-shadow:
     0 10px 45px rgba(0, 0, 0, 0.2),
     0 0 0 3px rgba(255, 255, 255, 0.008);
@@ -1502,11 +1488,16 @@ kbd {
   overflow-wrap: anywhere;
 }
 .markdown-content {
-  min-width: 0;
+  /* min-width: 0; */
   color: inherit;
-  font-size: 12px;
-  line-height: 1.6;
+  /* font-size: 12px; */
+  /* line-height: 1.6; */
   overflow-wrap: anywhere;
+
+  /* white-space: preserve nowrap; */
+
+  white-space: collapse;
+  /* white-space: preserve nowrap; */
 }
 .markdown-content > :first-child {
   margin-top: 0;
@@ -2291,13 +2282,7 @@ kbd {
 }
 
 [data-theme='light'] body {
-  background:
-    radial-gradient(
-      ellipse at 68% 12%,
-      rgba(26, 159, 104, 0.045),
-      transparent 34%
-    ),
-    var(--surface);
+  background: radial-gradient(ellipse at 68% 12%, rgba(26, 159, 104, 0.045), transparent 34%), var(--surface);
 }
 [data-theme='light'] .sidebar {
   background: linear-gradient(
@@ -4137,8 +4122,7 @@ textarea:focus-visible {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 5%, var(--panel));
 }
-.agent-mode-suggestion-actions
-  .agent-mode-suggestion-stay:hover:not(:disabled) {
+.agent-mode-suggestion-actions .agent-mode-suggestion-stay:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 10%, var(--panel));
 }
 .agent-mode-suggestion .agent-mode-suggestion-error {
@@ -5069,6 +5053,397 @@ textarea:focus-visible {
 }
 @media (max-width: 720px) {
   .mcp-market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Google account and Workspace integration */
+.google-settings {
+  gap: 16px;
+}
+.google-security-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--settings-line);
+  border-radius: 999px;
+  color: #a9ddb8;
+  background: rgba(72, 177, 108, 0.08);
+  font-size: 9px;
+}
+.google-sign-in-card {
+  min-height: 170px;
+  gap: 8px;
+}
+.google-sign-in-card .provider-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+.google-account-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--settings-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.022);
+}
+.google-profile-info {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+.google-profile-info > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.google-profile-info strong {
+  overflow: hidden;
+  color: #e7e5ef;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.google-profile-info span {
+  overflow: hidden;
+  color: #9d99ad;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.google-avatar,
+.google-avatar-placeholder {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+.google-avatar {
+  object-fit: cover;
+}
+.google-avatar-placeholder {
+  display: grid;
+  place-items: center;
+  color: #b9d6c1;
+  background: rgba(94, 209, 132, 0.12);
+  border: 1px solid rgba(94, 209, 132, 0.2);
+}
+.google-account-card .provider-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+}
+.google-workspace-section {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding-top: 4px;
+}
+.google-workspace-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+.google-workspace-actions .provider-connect,
+.workspace-service-actions .provider-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.workspace-services-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.workspace-service-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid var(--settings-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.018);
+}
+.workspace-service-card.service-connected {
+  border-color: rgba(84, 196, 121, 0.26);
+  background: rgba(63, 171, 99, 0.06);
+}
+.workspace-service-card.service-error {
+  border-color: rgba(219, 120, 101, 0.28);
+}
+.workspace-service-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.workspace-service-heading > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.workspace-service-heading strong {
+  color: #e4e2ed;
+  font-size: 11px;
+}
+.workspace-service-icon {
+  display: grid;
+  width: 31px;
+  height: 31px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--settings-line);
+  border-radius: 8px;
+  color: #c7c2d8;
+  background: rgba(255, 255, 255, 0.03);
+}
+.workspace-service-card p {
+  min-height: 32px;
+  margin: 0;
+  color: #9995aa;
+  font-size: 9px;
+  line-height: 1.55;
+}
+.service-status {
+  width: fit-content;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: #a8a4b8;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 8px;
+  text-transform: capitalize;
+}
+.service-status.connected {
+  color: #8fe0a8;
+  background: rgba(61, 182, 101, 0.12);
+}
+.service-status.connecting {
+  color: #dbc38b;
+  background: rgba(217, 174, 77, 0.12);
+}
+.service-status.error {
+  color: #e3a397;
+  background: rgba(210, 91, 72, 0.12);
+}
+.workspace-service-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: #e0a296;
+  font-size: 9px;
+  line-height: 1.45;
+}
+.workspace-service-error svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.workspace-service-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: auto;
+}
+.workspace-service-actions .provider-action,
+.workspace-service-actions .provider-connect {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+}
+.google-workspace-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid var(--settings-line);
+  border-radius: 8px;
+  color: #a8a3b8;
+  background: rgba(255, 255, 255, 0.018);
+  font-size: 9px;
+  line-height: 1.5;
+}
+.google-workspace-note svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: #87cf9b;
+}
+.spin {
+  animation: google-spin 0.9s linear infinite;
+}
+@keyframes google-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+[data-theme='light'] .google-profile-info strong,
+[data-theme='light'] .workspace-service-heading strong {
+  color: #29263a;
+}
+[data-theme='light'] .google-profile-info span,
+[data-theme='light'] .workspace-service-card p,
+[data-theme='light'] .google-workspace-note {
+  color: #696579;
+}
+
+/* Todo Checklist Styles */
+.todo-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+}
+.todo-checklist-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+.todo-checklist-header svg {
+  color: var(--accent);
+}
+.todo-progress {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 9px;
+  font-weight: 550;
+}
+.todo-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 11px;
+  transition: background 0.15s ease;
+}
+.todo-item:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.todo-item.completed {
+  color: var(--muted);
+}
+.todo-item.completed .todo-title {
+  text-decoration: line-through;
+}
+.todo-checkbox {
+  display: grid;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  color: var(--muted);
+}
+.todo-item.completed .todo-checkbox {
+  color: var(--accent);
+}
+.todo-title {
+  flex: 1;
+  line-height: 1.4;
+}
+
+/* Working Indicator Styles */
+.working-indicator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--card);
+  font-size: 11px;
+}
+.working-spinner {
+  display: flex;
+  gap: 4px;
+}
+.spinner-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: spinner-pulse 1.4s ease-in-out infinite;
+}
+.spinner-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.spinner-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes spinner-pulse {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+[data-theme='light'] .todo-checklist {
+  background: #f7f9f8;
+  border-color: #e5dfd1;
+}
+[data-theme='light'] .todo-checklist-header {
+  color: #1a1e1d;
+}
+[data-theme='light'] .todo-progress {
+  background: #fff;
+  color: #65717b;
+}
+[data-theme='light'] .todo-item {
+  color: #1a1e1d;
+}
+[data-theme='light'] .todo-item.completed {
+  color: #8a9690;
+}
+[data-theme='light'] .working-indicator {
+  background: #f7f9f8;
+  border-color: #e5dfd1;
+  color: #65717b;
+}
+[data-theme='light'] .google-account-card,
+[data-theme='light'] .workspace-service-card,
+[data-theme='light'] .google-workspace-note {
+  background: rgba(255, 255, 255, 0.62);
+}
+[data-theme='light'] .google-security-badge {
+  color: #14754a;
+  background: rgba(26, 159, 104, 0.09);
+}
+@media (max-width: 880px) {
+  .workspace-services-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

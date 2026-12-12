@@ -28,6 +28,12 @@ import type {
 } from './terminal-contracts';
 import type { SkillRecord } from './skill-contracts';
 import type {
+  GoogleAuthState,
+  GoogleProfile,
+  GoogleWorkspaceServiceId,
+  GoogleWorkspaceStatus,
+} from './google-auth-contracts';
+import type {
   AddMcpServerInput,
   BrowseMcpMarketplaceInput,
   BrowseMcpMarketplaceResult,
@@ -37,10 +43,8 @@ import type {
   McpGetPromptResult,
   McpMarketplaceServer,
   McpPrompt,
-  McpPromptMessage,
   McpResource,
   McpResourceContents,
-  McpResourceTemplate,
   McpServerRecord,
   UpdateMcpServerInput,
 } from './mcp-contracts';
@@ -86,6 +90,25 @@ export type DesktopApi = {
     install: () => Promise<SkillRecord | null>;
     setEnabled: (id: string, enabled: boolean) => Promise<SkillRecord>;
     uninstall: (id: string) => Promise<void>;
+  };
+  googleAuth: {
+    signIn: () => Promise<GoogleProfile>;
+    signOut: () => Promise<void>;
+    getProfile: () => Promise<GoogleProfile | null>;
+    getState: () => Promise<GoogleAuthState>;
+    connectService: (
+      service: GoogleWorkspaceServiceId,
+    ) => Promise<GoogleWorkspaceStatus>;
+    disconnectService: (
+      service: GoogleWorkspaceServiceId,
+    ) => Promise<GoogleWorkspaceStatus>;
+    reconnectService: (
+      service: GoogleWorkspaceServiceId,
+    ) => Promise<GoogleWorkspaceStatus>;
+    connectWorkspace: () => Promise<GoogleWorkspaceStatus>;
+    disconnectWorkspace: () => Promise<GoogleWorkspaceStatus>;
+    getWorkspaceStatus: () => Promise<GoogleWorkspaceStatus>;
+    subscribe: (listener: (state: GoogleAuthState) => void) => () => void;
   };
   mcp: {
     listServers: () => Promise<McpServerRecord[]>;

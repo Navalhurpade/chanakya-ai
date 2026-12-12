@@ -37,7 +37,10 @@ const environmentSchema = z
   );
 
 export const mcpServerMetadataSchema = z.object({
-  source: z.enum(['marketplace', 'custom']).default('custom'),
+  source: z
+    .enum(['marketplace', 'custom', 'google-workspace'])
+    .default('custom'),
+  googleService: z.enum(['gmail', 'drive', 'calendar']).optional(),
   registryName: z.string().min(1).max(256).optional(),
   title: z.string().min(1).max(160).optional(),
   description: z.string().max(4000).optional(),
@@ -54,22 +57,64 @@ export const mcpServerMetadataSchema = z.object({
 
 const serverConfigFields = {
   name: z.string().trim().min(1).max(80),
-  command: z.string().trim().min(1).max(4096),
-  args: z.array(z.string().max(8192)).max(128),
-  workingDirectory: z.string().trim().min(1).max(4096),
+  transportType: z.enum(['stdio', 'sse', 'streamable-http']).default('stdio'),
+  url: z.string().trim().max(4096).optional(),
+  namePrefix: z.string().trim().max(32).optional(),
+  command: z.string().trim().max(4096).optional(),
+  args: z.array(z.string().max(8192)).max(128).default([]),
+  workingDirectory: z.string().trim().max(4096).optional(),
   env: environmentSchema.default({}),
   metadata: mcpServerMetadataSchema.optional(),
 };
 
-export const addMcpServerInputSchema = z.object({
-  ...serverConfigFields,
-  enabled: z.boolean().default(true),
-});
+function validateTransport(
+  config: {
+    transportType: 'stdio' | 'sse' | 'streamable-http';
+    url?: string;
+    command?: string;
+    workingDirectory?: string;
+  },
+  context: z.RefinementCtx,
+) {
+  if (config.transportType === 'stdio') {
+    if (!config.command) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A STDIO MCP server requires a command.',
+        path: ['command'],
+      });
+    }
+    if (!config.workingDirectory) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A STDIO MCP server requires a working directory.',
+        path: ['workingDirectory'],
+      });
+    }
+    return;
+  }
+  if (!config.url) {
+    context.addIssue({
+      code: 'custom',
+      message: 'A remote MCP server requires a URL.',
+      path: ['url'],
+    });
+  }
+}
 
-export const updateMcpServerInputSchema = z.object({
-  id: serverIdSchema,
-  ...serverConfigFields,
-});
+export const addMcpServerInputSchema = z
+  .object({
+    ...serverConfigFields,
+    enabled: z.boolean().default(true),
+  })
+  .superRefine(validateTransport);
+
+export const updateMcpServerInputSchema = z
+  .object({
+    id: serverIdSchema,
+    ...serverConfigFields,
+  })
+  .superRefine(validateTransport);
 
 export const mcpServerIdInputSchema = z.object({ id: serverIdSchema });
 export const setMcpServerEnabledInputSchema = mcpServerIdInputSchema.extend({
@@ -81,11 +126,13 @@ export const setMcpToolEnabledInputSchema = z.object({
   enabled: z.boolean(),
 });
 
-export const mcpServerConfigSchema = z.object({
-  id: serverIdSchema,
-  ...serverConfigFields,
-  enabled: z.boolean(),
-});
+export const mcpServerConfigSchema = z
+  .object({
+    id: serverIdSchema,
+    ...serverConfigFields,
+    enabled: z.boolean(),
+  })
+  .superRefine(validateTransport);
 
 export const mcpToolRecordSchema = z.object({
   id: z.string().min(1).max(256),
@@ -100,9 +147,12 @@ export const mcpToolRecordSchema = z.object({
 export const mcpServerRecordSchema = z.object({
   id: serverIdSchema,
   name: z.string().min(1).max(80),
-  command: z.string().min(1).max(4096),
-  args: z.array(z.string().max(8192)).max(128),
-  workingDirectory: z.string().min(1).max(4096),
+  transportType: z.enum(['stdio', 'sse', 'streamable-http']),
+  url: z.string().max(4096).optional(),
+  namePrefix: z.string().max(32).optional(),
+  command: z.string().max(4096).optional(),
+  args: z.array(z.string().max(8192)).max(128).optional(),
+  workingDirectory: z.string().max(4096).optional(),
   enabled: z.boolean(),
   hasEnvironment: z.boolean(),
   status: z.enum([

@@ -41,9 +41,15 @@ export class McpStdioProcessManager implements McpProcessController {
       );
     }
 
+    if (!config.command) {
+      throw new Error('A STDIO MCP server requires an executable command.');
+    }
+    if (!config.workingDirectory) {
+      throw new Error('A STDIO MCP server requires a working directory.');
+    }
     const command = validateExecutablePath(config.command);
     const workingDirectory = validateWorkingDirectory(config.workingDirectory);
-    const args = validateArguments(config.args);
+    const args = validateArguments(config.args ?? []);
     const env = validateEnvironment(config.env);
     const transport = new StdioClientTransport({
       command,

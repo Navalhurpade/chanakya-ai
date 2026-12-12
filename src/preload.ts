@@ -64,6 +64,13 @@ import {
   skillUninstallInputSchema,
   skillUninstallResultSchema,
 } from './shared/skill-contracts';
+import {
+  googleAuthChannels,
+  googleAuthStateSchema,
+  googleProfileSchema,
+  googleWorkspaceServiceInputSchema,
+  googleWorkspaceStatusSchema,
+} from './shared/google-auth-contracts';
 import { windowChannels } from './shared/window-contracts';
 import {
   addMcpServerInputSchema,
@@ -266,6 +273,63 @@ const api: DesktopApi = {
           skillUninstallInputSchema.parse({ id }),
         ),
       );
+    },
+  },
+  googleAuth: {
+    signIn: async () =>
+      googleProfileSchema.parse(
+        await ipcRenderer.invoke(googleAuthChannels.signIn),
+      ),
+    signOut: async () => {
+      await ipcRenderer.invoke(googleAuthChannels.signOut);
+    },
+    getProfile: async () => {
+      const res = await ipcRenderer.invoke(googleAuthChannels.getProfile);
+      return res ? googleProfileSchema.parse(res) : null;
+    },
+    getState: async () =>
+      googleAuthStateSchema.parse(
+        await ipcRenderer.invoke(googleAuthChannels.getState),
+      ),
+    connectService: async (service) =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(
+          googleAuthChannels.connectService,
+          googleWorkspaceServiceInputSchema.parse({ service }),
+        ),
+      ),
+    disconnectService: async (service) =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(
+          googleAuthChannels.disconnectService,
+          googleWorkspaceServiceInputSchema.parse({ service }),
+        ),
+      ),
+    reconnectService: async (service) =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(
+          googleAuthChannels.reconnectService,
+          googleWorkspaceServiceInputSchema.parse({ service }),
+        ),
+      ),
+    connectWorkspace: async () =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(googleAuthChannels.connectWorkspace),
+      ),
+    disconnectWorkspace: async () =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(googleAuthChannels.disconnectWorkspace),
+      ),
+    getWorkspaceStatus: async () =>
+      googleWorkspaceStatusSchema.parse(
+        await ipcRenderer.invoke(googleAuthChannels.getWorkspaceStatus),
+      ),
+    subscribe: (listener) => {
+      const handler = (_event: IpcRendererEvent, rawState: unknown) =>
+        listener(googleAuthStateSchema.parse(rawState));
+      ipcRenderer.on(googleAuthChannels.stateChanged, handler);
+      return () =>
+        ipcRenderer.removeListener(googleAuthChannels.stateChanged, handler);
     },
   },
   mcp: {

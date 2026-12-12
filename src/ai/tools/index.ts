@@ -202,7 +202,7 @@ const toolsRegistry = {
   },
   memory_save: {
     scopes: ['chat'],
-    nodes: [NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -216,7 +216,7 @@ const toolsRegistry = {
   },
   memory_update: {
     scopes: ['chat'],
-    nodes: [NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
@@ -230,7 +230,7 @@ const toolsRegistry = {
   },
   memory_delete: {
     scopes: ['chat'],
-    nodes: [NODES.executor],
+    nodes: [NODES.ask, NODES.executor],
     permission: 'action',
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(

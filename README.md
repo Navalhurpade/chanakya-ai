@@ -26,6 +26,16 @@ Configure and switch between:
 
 Provider credentials and custom headers are stored in Electron's encrypted OS-backed user data directory. API keys and headers are not exposed to the renderer settings view.
 
+### Google Sign-In and Google Workspace
+
+- **Google Sign-In** uses the system browser with a localhost loopback redirect, PKCE, and a cryptographically random state value. The account name, email address, and profile picture are shown in **Settings → Google account**.
+- OAuth access and refresh tokens are stored only in the Electron main process, encrypted with Electron's OS-backed `safeStorage`. Tokens and the app-owned OAuth client secret are never sent to the renderer or to the AI model.
+- Turning on Google Workspace authorizes Gmail, Google Drive, and Google Calendar in one consent flow. Each service is then represented by its own internal remote MCP connection and can be connected, disconnected, or reconnected independently. A partial service failure does not take down the other services.
+- Workspace tools are discovered dynamically from the official Google remote MCP servers. They reuse Chanakya's existing tool registry, Agent-only visibility, read-only blocking, and approval flow. Ask mode never exposes MCP tools.
+- The internal Workspace connections are not written to `mcp-servers.dat` and do not appear in the MCP marketplace or the user's custom MCP server list.
+- Signing out disconnects every Workspace MCP service before deleting the account credentials. Disconnecting a single service revokes its credentials but keeps the Google account signed in.
+- The integration currently connects to each service's `/mcp/v1self` endpoint. Google requires MCP form elicitation for the full `/mcp/v1` tool set, and Chanakya's elicitation UI is not yet implemented. Tools that require server-side human approval are therefore not exposed until elicitation support is added. `/mcp/v1self` still provides the non-elicitation Workspace tools.
+
 ### Tool and permission controls
 
 Per-conversation permission modes are available:
@@ -46,6 +56,7 @@ Available tools include:
 - `scrape_web` - extracts readable public web pages into Markdown and can crawl same-domain pages.
 - `ask_user` - requests structured clarification from the user.
 - `manage_todo` - maintains a bounded conversation checklist; unfinished items are automatically included in future turns and completed or removed items are no longer injected.
+- MCP tools from installed STDIO servers, custom SSE servers, and Streamable HTTP servers. MCP tools are Agent-only and require approval according to the conversation's permission policy.
 
 ### Document attachments
 
@@ -188,6 +199,25 @@ The app loads `.env` from the project directory when running in development. Lan
 
 Use these values only in your local ignored `.env` file. Do not commit API keys or credentials.
 
+### Google OAuth configuration
+
+Google Sign-In and Google Workspace are disabled until the application owner supplies an OAuth client. Users never enter a Google client ID or secret in the app.
+
+1. Create a Google Cloud project and enable the Gmail, Google Drive, and Google Calendar APIs plus their MCP endpoints.
+2. Configure the OAuth consent screen and add the Workspace scopes you intend to request.
+3. Create an OAuth client for a desktop application or a web application with `http://127.0.0.1` loopback redirects enabled. The app requests the loopback callback dynamically on a random port at `/oauth2callback`.
+4. Set these values in the local `.env` file or in the packaged environment:
+
+```bash
+GOOGLE_CLIENT_ID=your-app-owned-client-id
+# Optional. PKCE is always used; desktop clients should generally omit this.
+GOOGLE_CLIENT_SECRET=your-app-owned-client-secret
+```
+
+The OAuth client ID identifies the Chanakya application, not an end user. The main process owns it and never exposes it through the preload bridge, renderer, or model context.
+
+If Google returns an expired or revoked grant, the affected Workspace service is marked as needing reconnection and its tools are removed. No Workspace tools remain available after sign-out.
+
 ## Development commands
 
 ```bash
@@ -196,6 +226,8 @@ npm run typecheck  # Run the TypeScript compiler without emitting files
 npm run lint       # Run oxlint and formatting checks
 npm run lint:fix   # Apply lint fixes and formatting
 npm run test:memory # Test SQLite memory operations and tool permissions
+npm run test:mcp    # Test MCP discovery, permissions, storage, and lifecycle
+npm run test:google # Test Google OAuth storage and Streamable HTTP transport
 npm run package    # Package the app
 npm run make       # Build platform installers/packages
 npm run release    # Publish a release
@@ -287,14 +319,14 @@ The agent has access to two MCP-related tools:
 
 Each MCP server has the following configuration:
 
-| Field | Description |
-|-------|-------------|
-| `name` | Human-readable server name |
-| `command` | Absolute path to the server executable |
-| `args` | Command-line arguments for the server |
-| `workingDirectory` | Directory where the server process runs |
-| `env` | Environment variables (encrypted at rest) |
-| `enabled` | Whether the server is active |
+| Field              | Description                               |
+| ------------------ | ----------------------------------------- |
+| `name`             | Human-readable server name                |
+| `command`          | Absolute path to the server executable    |
+| `args`             | Command-line arguments for the server     |
+| `workingDirectory` | Directory where the server process runs   |
+| `env`              | Environment variables (encrypted at rest) |
+| `enabled`          | Whether the server is active              |
 
 ### Security Model
 
@@ -309,7 +341,7 @@ Each MCP server has the following configuration:
 MCP servers can be installed from:
 
 - **npm** - Node.js packages with MCP support
-- **PyPI** - Python packages with MCP support  
+- **PyPI** - Python packages with MCP support
 - **OCI** - Container images with MCP support
 - **Remote** - HTTP-based MCP servers
 

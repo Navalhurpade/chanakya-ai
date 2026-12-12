@@ -60,7 +60,9 @@ export class McpStore {
       .object({ encrypted: z.string() })
       .parse(JSON.parse(serialized));
     const plaintext = (
-      await this.storage.decryptStringAsync(Buffer.from(file.encrypted, 'base64'))
+      await this.storage.decryptStringAsync(
+        Buffer.from(file.encrypted, 'base64'),
+      )
     ).result;
     return z.array(persistedServerSchema).parse(JSON.parse(plaintext));
   }
@@ -80,7 +82,10 @@ export class McpStore {
       });
       await fs.rename(temporary, file);
     });
-    this.writeQueue = operation.then(() => undefined, () => undefined);
+    this.writeQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     return operation;
   }
 

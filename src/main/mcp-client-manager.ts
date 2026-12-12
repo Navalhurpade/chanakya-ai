@@ -1,25 +1,18 @@
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import {
-  listMcpPromptsInputSchema,
-  listMcpResourcesInputSchema,
   mcpGetPromptResultSchema,
-  mcpPromptSchema,
-  mcpPromptMessageSchema,
   mcpResourceContentsSchema,
-  mcpResourceSchema,
-  mcpResourceTemplateSchema,
   mcpServerConfigSchema,
   type AddMcpServerInput,
   type GetMcpPromptInput,
-  type ListMcpPromptsInput,
-  type ListMcpResourcesInput,
   type McpGetPromptResult,
   type McpPrompt,
-  type McpPromptMessage,
   type McpResource,
   type McpResourceContents,
   type McpResourceTemplate,
@@ -29,12 +22,18 @@ import {
   type ReadMcpResourceInput,
   type UpdateMcpServerInput,
 } from '../shared/mcp-contracts';
+import type { GoogleWorkspaceServiceId } from '../shared/google-auth-contracts';
 import type { ToolExecutionContext } from '../shared/tools-contracts';
 import {
   McpStdioProcessManager,
   type McpProcessController,
 } from './mcp-process-manager';
 import { McpStore, type PersistedMcpServer } from './mcp-store';
+import {
+  GoogleWorkspaceTransport,
+  type GoogleElicitationDecision,
+  type GoogleElicitationRequest,
+} from './google-workspace-transport';
 
 const CONNECTION_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -47,6 +46,9 @@ const TOOL_OUTPUT_PREVIEW_LENGTH = 40_000;
 
 type ToolMetadata = {
   record: McpToolRecord;
+  // The name the underlying MCP server knows the tool by. It differs from
+  // record.name when a namePrefix is applied for namespacing in Chanakya.
+  remoteName: string;
   inputValidator: z.ZodType;
 };
 
@@ -65,6 +67,18 @@ type ActiveConnection = {
   tools: Map<string, ToolMetadata>;
   resources: Map<string, ResourceMetadata>;
   prompts: Map<string, PromptMetadata>;
+  internal: boolean;
+};
+
+export type GoogleMcpAuthorization = {
+  getAccessToken(service: GoogleWorkspaceServiceId): Promise<string>;
+  refreshAccessToken(
+    service: GoogleWorkspaceServiceId,
+  ): Promise<string | undefined>;
+  requestElicitation?: (
+    request: GoogleElicitationRequest,
+    options: { signal: AbortSignal },
+  ) => Promise<GoogleElicitationDecision>;
 };
 
 type ManagedServer = {
@@ -79,6 +93,7 @@ type ManagedServer = {
   discoveredTools: Map<string, ToolMetadata>;
   toolEnabled: Map<string, boolean>;
   capabilities: McpServerRecord['capabilities'];
+  internal: boolean;
 };
 
 type ClientFactory = () => Client;
@@ -91,6 +106,7 @@ export class McpClientManager {
     private readonly createClient: ClientFactory = () =>
       new Client({ name: 'chanakya-ai', version: '1.0.0' }),
     private readonly store: McpStore | undefined = undefined,
+    private readonly googleAuthorization?: GoogleMcpAuthorization,
   ) {}
 
   /**
@@ -113,12 +129,12 @@ export class McpClientManager {
 
   private async persist(): Promise<void> {
     if (!this.store) return;
-    const servers: PersistedMcpServer[] = [...this.servers.values()].map(
-      (server) => ({
+    const servers: PersistedMcpServer[] = [...this.servers.values()]
+      .filter((server) => !server.internal)
+      .map((server) => ({
         config: server.config,
         toolEnabled: Object.fromEntries(server.toolEnabled),
-      }),
-    );
+      }));
     await this.store.save(servers);
   }
 
@@ -136,6 +152,25 @@ export class McpClientManager {
     this.servers.set(config.id, createManagedServer(config));
     await this.persist();
     return this.listServers();
+  }
+
+  /**
+   * Registers a server owned by a built-in integration. Internal servers are
+   * not persisted to the user's MCP configuration, are hidden from the MCP
+   * marketplace, and never participate in generic startup auto-connect.
+   */
+  async addInternalServer(
+    input: AddMcpServerInput,
+    id: string,
+  ): Promise<McpServerRecord> {
+    const config = mcpServerConfigSchema.parse({ ...input, id });
+    if (this.servers.has(config.id)) {
+      throw new Error(`MCP server "${config.name}" already exists.`);
+    }
+    const managed = createManagedServer(config);
+    managed.internal = true;
+    this.servers.set(config.id, managed);
+    return this.getServerRecord(config.id)!;
   }
 
   async updateServer(input: UpdateMcpServerInput): Promise<McpServerRecord[]> {
@@ -379,7 +414,7 @@ export class McpClientManager {
     const result = CallToolResultSchema.parse(
       await connection.client.callTool(
         {
-          name: metadata.record.name,
+          name: metadata.remoteName,
           arguments: parsedInput as Record<string, unknown>,
         },
         CallToolResultSchema,
@@ -395,26 +430,40 @@ export class McpClientManager {
   }
 
   listServers(): McpServerRecord[] {
-    return [...this.servers.values()].map((server) => {
-      const tools = [...server.discoveredTools].map(([name, metadata]) => ({
-        ...metadata.record,
-        enabled: server.toolEnabled.get(name) !== false,
-      }));
-      return {
-        id: server.config.id,
-        name: server.config.name,
-        command: server.config.command,
-        args: server.config.args,
-        workingDirectory: server.config.workingDirectory,
-        enabled: server.config.enabled,
-        hasEnvironment: Object.keys(server.config.env).length > 0,
-        status: server.status,
-        ...(server.error ? { error: server.error } : {}),
-        capabilities: server.capabilities,
-        tools,
-        ...(server.config.metadata ? { metadata: server.config.metadata } : {}),
-      };
-    });
+    return [...this.servers.values()]
+      .filter((server) => !server.internal)
+      .map((server) => this.buildServerRecord(server));
+  }
+
+  getServerRecord(id: string): McpServerRecord | undefined {
+    const server = this.servers.get(id);
+    return server ? this.buildServerRecord(server) : undefined;
+  }
+
+  private buildServerRecord(server: ManagedServer): McpServerRecord {
+    const tools = [...server.discoveredTools].map(([name, metadata]) => ({
+      ...metadata.record,
+      enabled: server.toolEnabled.get(name) !== false,
+    }));
+    return {
+      id: server.config.id,
+      name: server.config.name,
+      transportType: server.config.transportType,
+      ...(server.config.url ? { url: server.config.url } : {}),
+      ...(server.config.namePrefix
+        ? { namePrefix: server.config.namePrefix }
+        : {}),
+      command: server.config.command,
+      args: server.config.args,
+      workingDirectory: server.config.workingDirectory,
+      enabled: server.config.enabled,
+      hasEnvironment: Object.keys(server.config.env).length > 0,
+      status: server.status,
+      ...(server.error ? { error: server.error } : {}),
+      capabilities: server.capabilities,
+      tools,
+      ...(server.config.metadata ? { metadata: server.config.metadata } : {}),
+    };
   }
 
   async dispose(): Promise<void> {
@@ -443,17 +492,60 @@ export class McpClientManager {
     const id = server.config.id;
     let transport: Transport | undefined;
     try {
-      transport = this.processManager.start(server.config, {
-        onExit: () => this.handleProcessExit(server, generation, transport),
-        onError: (error) => {
-          if (server.generation !== generation) return;
-          server.error = safeError(error);
-        },
-      });
+      if (server.config.transportType === 'sse') {
+        if (!server.config.url) {
+          throw new Error('SSE transport requires a URL.');
+        }
+        transport = new SSEClientTransport(new URL(server.config.url), {
+          requestInit: { headers: { Accept: 'text/event-stream' } },
+        });
+      } else if (server.config.transportType === 'streamable-http') {
+        if (!server.config.url) {
+          throw new Error('Streamable HTTP transport requires a URL.');
+        }
+        if (server.config.metadata?.source === 'google-workspace') {
+          const service = server.config.metadata.googleService;
+          const authorization = this.googleAuthorization;
+          if (!service || !authorization) {
+            throw new Error(
+              'Google Workspace authorization is unavailable for this server.',
+            );
+          }
+          transport = new GoogleWorkspaceTransport({
+            url: server.config.url,
+            serverName: server.config.name,
+            getAccessToken: () => authorization.getAccessToken(service),
+            onUnauthorized: () => authorization.refreshAccessToken(service),
+            ...(authorization.requestElicitation
+              ? { requestElicitation: authorization.requestElicitation }
+              : {}),
+          });
+        } else {
+          transport = new StreamableHTTPClientTransport(
+            new URL(server.config.url),
+            {
+              requestInit: {
+                headers: {
+                  Accept: 'application/json, text/event-stream',
+                },
+              },
+            },
+          );
+        }
+      } else {
+        transport = this.processManager.start(server.config, {
+          onExit: () => this.handleProcessExit(server, generation, transport),
+          onError: (error) => {
+            if (server.generation !== generation) return;
+            server.error = safeError(error);
+          },
+        });
+      }
       server.transport = transport;
       const client = this.createClient();
       server.client = client;
       await client.connect(transport, { timeout: CONNECTION_TIMEOUT_MS });
+
       this.assertCurrentConnection(server, generation, transport);
 
       const tools = await discoverTools(client, server.config);
@@ -476,6 +568,7 @@ export class McpClientManager {
         tools,
         resources,
         prompts,
+        internal: server.internal,
       };
       server.connection = active;
       server.capabilities = {
@@ -485,7 +578,7 @@ export class McpClientManager {
       };
       server.status = 'connected';
       server.error = undefined;
-      return this.listServers().find(({ id: serverId }) => serverId === id)!;
+      return this.getServerRecord(id)!;
     } catch (error) {
       if (server.generation === generation) {
         server.connection = undefined;
@@ -524,11 +617,15 @@ export class McpClientManager {
     generation: number,
     transport: Transport,
   ) {
+    const isManagedProcess =
+      server.config.transportType === 'stdio'
+        ? this.processManager.isManaged(server.config.id, transport)
+        : true;
     if (
       server.generation !== generation ||
       !server.config.enabled ||
       server.transport !== transport ||
-      !this.processManager.isManaged(server.config.id, transport)
+      !isManagedProcess
     ) {
       throw new Error('The MCP server connection was cancelled or closed.');
     }
@@ -549,6 +646,7 @@ function createManagedServer(config: McpServerConfig): ManagedServer {
     discoveredTools: new Map(),
     toolEnabled: new Map(),
     capabilities: emptyCapabilities(),
+    internal: false,
   };
 }
 
@@ -587,10 +685,13 @@ async function discoverTools(
       if (found.size >= MAX_TOOLS_PER_SERVER) {
         throw new Error(`MCP server "${config.name}" exposes too many tools.`);
       }
+      const toolName = config.namePrefix
+        ? `${config.namePrefix}_${tool.name}`
+        : tool.name;
       if (
-        !tool.name ||
-        tool.name.length > 128 ||
-        found.has(tool.name) ||
+        !toolName ||
+        toolName.length > 128 ||
+        found.has(toolName) ||
         (tool.description?.length ?? 0) > 5000
       ) {
         throw new Error(
@@ -601,11 +702,11 @@ async function discoverTools(
       const schemaBytes = Buffer.byteLength(serializedSchema);
       if (schemaBytes > MAX_SCHEMA_BYTES) {
         throw new Error(
-          `MCP tool "${tool.name}" has an oversized input schema.`,
+          `MCP tool "${toolName}" has an oversized input schema.`,
         );
       }
       totalMetadataBytes +=
-        schemaBytes + tool.name.length + (tool.description?.length ?? 0);
+        schemaBytes + toolName.length + (tool.description?.length ?? 0);
       if (totalMetadataBytes > MAX_TOOL_METADATA_BYTES) {
         throw new Error(
           `MCP server "${config.name}" returned too much tool metadata.`,
@@ -619,14 +720,14 @@ async function discoverTools(
         );
       } catch (error) {
         throw new Error(
-          `MCP tool "${tool.name}" has an unsupported input schema: ${safeError(error)}`,
+          `MCP tool "${toolName}" has an unsupported input schema: ${safeError(error)}`,
         );
       }
       const metadata: McpToolRecord = {
         id: createNamespacedToolId(config.id, tool.name),
         serverId: config.id,
         serverName: config.name,
-        name: tool.name,
+        name: toolName,
         description: tool.description ?? '',
         inputSchema: tool.inputSchema,
         enabled: true,
@@ -636,7 +737,11 @@ async function discoverTools(
           `MCP server "${config.name}" returned colliding tool identifiers.`,
         );
       }
-      found.set(tool.name, { record: metadata, inputValidator });
+      found.set(toolName, {
+        record: metadata,
+        remoteName: tool.name,
+        inputValidator,
+      });
     }
     cursor = response.nextCursor;
     if (cursor && seenCursors.has(cursor)) {

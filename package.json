@@ -21,7 +21,8 @@
     "typecheck": "tsc --noEmit",
     "test:memory": "tsx --test tests/memory.test.ts",
     "test:skills": "tsx --test tests/skills.test.ts",
-    "test:mcp": "tsx --test tests/mcp.test.ts"
+    "test:mcp": "tsx --test tests/mcp.test.ts",
+    "test:google": "tsx --test tests/google.test.ts"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

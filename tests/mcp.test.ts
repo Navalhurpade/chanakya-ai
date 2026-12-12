@@ -30,6 +30,7 @@ class FakeClient {
   callCount = 0;
   closeCount = 0;
   toolOutput = 'result';
+  lastCall?: { name: string; arguments?: Record<string, unknown> };
 
   async connect() {
     this.connectCount += 1;
@@ -55,8 +56,12 @@ class FakeClient {
     };
   }
 
-  async callTool() {
+  async callTool(params: {
+    name: string;
+    arguments?: Record<string, unknown>;
+  }) {
     this.callCount += 1;
+    this.lastCall = params;
     return {
       content: [{ type: 'text' as const, text: this.toolOutput }],
     };
@@ -167,6 +172,29 @@ test('discovers namespaced tools and deduplicates concurrent connects', async ()
   assert.equal(tools.length, 2);
   assert.notEqual(tools[0].id, tools[1].id);
   assert.ok(tools.every(({ id }) => id.startsWith('mcp_') && id.length <= 64));
+});
+
+test('calls server tools by their unprefixed name when a prefix is configured', async () => {
+  const { manager, clients } = createManager();
+  const id = randomUUID();
+  manager.addServer(
+    {
+      name: 'Gmail',
+      command: 'node',
+      args: [],
+      workingDirectory: process.cwd(),
+      namePrefix: 'gmail',
+      enabled: true,
+    },
+    id,
+  );
+  await manager.connectServer(id);
+  const tool = manager.getAvailableTools()[0];
+  assert.equal(tool.name, 'gmail_search');
+
+  await manager.executeTool(tool.id, { query: 'hello' }, executionContext);
+
+  assert.equal(clients[0].lastCall?.name, 'search');
 });
 
 test('disabled servers and tools are unavailable at discovery and execution', async () => {
