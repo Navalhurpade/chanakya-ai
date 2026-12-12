@@ -254,6 +254,87 @@ The app limits search responses to 1 MB and returns at most 10 requested results
 - Automatic project-specific retrieval requires launching from within a Git working tree. Other conversations use global memories unless a project scope is explicitly provided.
 - The SQLite N-API prebuild has been smoke-tested in Electron on Windows. Full macOS/Linux packaging and runtime validation remain outstanding.
 
+## MCP (Model Context Protocol) Integration
+
+Chanakya AI integrates with [MCP](https://modelcontextprotocol.io/) to enable AI models to interact with external servers and tools. MCP servers provide capabilities like data access, file operations, and specialized functionality that can be invoked through the agent.
+
+### MCP Capabilities
+
+MCP servers can expose three types of capabilities:
+
+- **Tools** - Executable functions that the AI can call with structured inputs
+- **Resources** - Read-only data sources that can be queried by the AI
+- **Prompts** - Reusable prompt templates that can be invoked with arguments
+
+### MCP Server Management
+
+MCP servers are managed through **Settings → MCP marketplace**:
+
+- **Discover** - Browse the official MCP registry to find available servers
+- **Install** - Install servers from npm, PyPI, or OCI registries
+- **Configure** - Set command, arguments, working directory, and environment variables
+- **Connect/Disconnect** - Control server lifecycle
+- **Enable/Disable tools** - Control which tools from each server are available
+
+### Built-in MCP Tools
+
+The agent has access to two MCP-related tools:
+
+- `find_mcp_server` - Look up MCP servers by name, keywords, or package identifier
+- `install_mcp_server` - Install and connect an MCP server (requires user confirmation)
+
+### MCP Server Configuration
+
+Each MCP server has the following configuration:
+
+| Field | Description |
+|-------|-------------|
+| `name` | Human-readable server name |
+| `command` | Absolute path to the server executable |
+| `args` | Command-line arguments for the server |
+| `workingDirectory` | Directory where the server process runs |
+| `env` | Environment variables (encrypted at rest) |
+| `enabled` | Whether the server is active |
+
+### Security Model
+
+- MCP servers run as separate processes with STDIO transport
+- Server configuration is encrypted using Electron's `safeStorage`
+- External URLs opened by MCP servers are validated to use HTTPS only
+- Third-party server installation requires explicit user acknowledgment
+- Tool execution follows the conversation's permission mode (ask, allow, read-only)
+
+### Available MCP Servers
+
+MCP servers can be installed from:
+
+- **npm** - Node.js packages with MCP support
+- **PyPI** - Python packages with MCP support  
+- **OCI** - Container images with MCP support
+- **Remote** - HTTP-based MCP servers
+
+### MCP Data Storage
+
+MCP server configurations are persisted in the user data directory:
+
+- `mcp-servers.dat` - Encrypted server configurations and tool enablement state
+- `mcp-packages/` - Installed server packages and dependencies
+
+### Development
+
+MCP-related code is located in:
+
+- `src/main/mcp-*.ts` - Main process MCP implementation
+- `src/shared/mcp-contracts.ts` - TypeScript schemas and types
+- `src/ai/tools/mcp-install.tool.ts` - Agent tools for MCP operations
+- `src/components/McpMarketplaceSettings.tsx` - Settings UI
+
+Run MCP tests with:
+
+```bash
+npm run test:mcp
+```
+
 ## License
 
 MIT
