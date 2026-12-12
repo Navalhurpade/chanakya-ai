@@ -7,6 +7,7 @@ Chanakya AI is a desktop AI assistant built with Electron, React, and TypeScript
 ### Chat modes
 
 - **Ask mode** - answers questions and can inspect files or use the internet, but cannot modify files or run shell commands.
+- **Agent mode escalation** - when a request needs workspace changes or active tool use, Ask mode does not refuse or ask for permission. It calls `suggest_agent_mode` with a task-specific preview of what Agent mode will do, and the user chooses Continue in Agent mode or Stay in Ask mode. In Read-only permission mode, actions must be enabled for the conversation because Agent mode is blocked too.
 - **Agent mode** - can investigate, plan, call tools, modify project files, run commands, verify results, and continue until the task is complete.
 - **Structured clarification** - the assistant can pause and ask one or more single-choice, multiple-choice, text, or yes/no questions.
 - **Task checklist** - Agent mode can create, review, complete, and remove checklist items while working through a multi-step task. Unfinished items are scoped to the conversation and automatically included in future turns.
@@ -55,6 +56,7 @@ Available tools include:
 - `search_web` - searches a configured search endpoint.
 - `scrape_web` - extracts readable public web pages into Markdown and can crawl same-domain pages.
 - `ask_user` - requests structured clarification from the user.
+- `suggest_agent_mode` - Ask mode offers to continue an actionable request in Agent mode with a task-specific explanation and waits for the user's choice.
 - `manage_todo` - maintains a bounded conversation checklist; unfinished items are automatically included in future turns and completed or removed items are no longer injected.
 - MCP tools from installed STDIO servers, custom SSE servers, and Streamable HTTP servers. MCP tools are Agent-only and require approval according to the conversation's permission policy.
 
@@ -278,7 +280,7 @@ The app limits search responses to 1 MB and returns at most 10 requested results
 
 - Web scraping requires an installed Chrome or Edge browser channel.
 - Internet tools are disabled until the Internet toggle and a configured search provider are available.
-- Ask mode prevents mutations and shell execution even if the model requests them.
+- Ask mode prevents mutations and shell execution even if the model requests them. When a request needs those capabilities, Ask mode offers Agent mode instead of refusing or asking the user how to proceed.
 - Agent mode is intentionally bounded by tool policies, output limits, and cancellation controls.
 - Conversation state is stored in the renderer while provider credentials use separate encrypted main-process storage.
 - Checklist state is held in memory and does not survive an application restart.

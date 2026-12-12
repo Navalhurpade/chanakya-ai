@@ -54,6 +54,20 @@ export interface ToolRuntime {
     conversationId: string,
     latestUserMessage: string,
   ): string | undefined;
+  getAvailableToolGroups(): ToolGroup[];
+  getToolGroupState(conversationId: string): ToolGroupState;
+  beginToolGroupRun(
+    conversationId: string,
+    preloadedGroupIds: readonly string[],
+  ): void;
+  loadToolGroups(
+    groupIds: string[],
+    conversationId: string,
+  ): Promise<{
+    loaded: string[];
+    alreadyLoaded: string[];
+    unavailable: string[];
+  }>;
 }
 
 export type ToolApprovalDecision = 'approved' | 'denied';
@@ -75,3 +89,29 @@ export type UserQuestionRequester = (
   request: { requestId: string; questions: UserQuestion[] },
   context: ToolExecutionContext,
 ) => Promise<UserQuestionAnswer[]>;
+
+export type ToolGroup = {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  displayName: string;
+  description?: string;
+  iconUrl?: string;
+  keywords: string[];
+  capabilities: string[];
+  /** Built-in groups organize native tools and are not user-facing integrations. */
+  internal?: boolean;
+};
+
+export type ToolGroupMetadata = {
+  groupId?: string;
+  capability?: string;
+  /** Built-in groups organize native tools and are not user-facing integrations. */
+  internal?: boolean;
+};
+
+export type ToolGroupState = {
+  loadedGroups: Set<string>;
+  activeGroups: Set<string>;
+  groupLoadCount: Map<string, number>;
+};

@@ -2,7 +2,7 @@ import type { ToolPermissionMode } from '../shared/chat-contracts';
 
 export const WEB_TOOL_SELECTION_GUIDANCE = `For public web research, use search_web to find current information and sources; use scrape_web to read a page or article in detail. Do not use terminal commands such as curl, wget, or Invoke-WebRequest as substitutes for these tools. Use the terminal for actual shell tasks, project commands, tests, and builds.`;
 
-export const USER_CLARIFICATION_GUIDANCE = `The ask_user tool is available to you in Ask and Agent mode. When the user explicitly asks you to ask questions or clarify details before proceeding, you MUST call ask_user immediately; do not claim that you lack a question-asking tool. Do not put unanswered questions in a plan, progress message, or final response. Group the needed questions into one form, wait for the user's answers, and then continue using those answers.`;
+export const USER_CLARIFICATION_GUIDANCE = `The ask_user tool is available to you in Ask and Agent mode. When the user explicitly asks you to ask questions or clarify details before proceeding, you MUST call ask_user immediately; do not claim that you lack a question-asking tool. Do not put unanswered questions in a plan, progress message, or final response. Group the needed questions into one form, wait for the user's answers, and then continue using those answers. Never use ask_user to ask permission to continue, to decide whether a task should proceed, or to offer a mode change; in Ask mode, call suggest_agent_mode when the only blocker is that workspace actions are unavailable.`;
 
 export const EXECUTOR_TOOL_INVENTORY = `Executor tool inventory:
 - Read-only: get_environment, list_files, read_file, search_web, scrape_web, memory_search.

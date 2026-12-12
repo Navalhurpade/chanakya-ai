@@ -27,6 +27,13 @@ export type AgentService = {
     answers: UserQuestionAnswer[],
   ): boolean;
   subscribe(listener: (event: AgentEvent) => void): () => void;
+  publishToolGroupActivity(activity: {
+    groupId: string;
+    pluginName: string;
+    displayName: string;
+    status: 'loading' | 'loaded' | 'active' | 'error' | 'unavailable';
+    iconUrl?: string;
+  }): void;
 };
 
 type ActiveRun = {
@@ -289,6 +296,18 @@ export function createAgentService(
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+
+    publishToolGroupActivity(activity) {
+      const latestRun = Array.from(activeRuns.values()).at(-1);
+      if (!latestRun) return;
+      publish({
+        type: 'tool-group-activity',
+        runId: latestRun.input.runId,
+        conversationId: latestRun.input.conversationId,
+        assistantMessageId: latestRun.input.assistantMessageId,
+        activity,
+      });
     },
   };
 }

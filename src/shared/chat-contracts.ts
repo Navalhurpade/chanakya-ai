@@ -238,6 +238,12 @@ export const toolActivitySchema = z.object({
   input: z.string().max(50_000),
   output: z.string().max(50_000).optional(),
   error: z.string().max(2_000).optional(),
+  // Optional integration metadata so the renderer can attribute an execution to
+  // the plugin/tool group that owns it. Native tools omit these fields.
+  groupId: z.string().min(1).max(128).optional(),
+  pluginName: z.string().min(1).max(160).optional(),
+  displayName: z.string().min(1).max(160).optional(),
+  iconUrl: z.string().max(512).optional(),
 });
 
 export const reasoningSegmentSchema = z.object({
@@ -246,6 +252,14 @@ export const reasoningSegmentSchema = z.object({
   startedAt: z.number().int().nonnegative(),
   completedAt: z.number().int().nonnegative().optional(),
   text: z.string().max(50_000).optional(),
+});
+
+export const toolGroupActivitySchema = z.object({
+  groupId: z.string().min(1).max(128),
+  pluginName: z.string().min(1).max(160),
+  displayName: z.string().min(1).max(160),
+  status: z.enum(['loading', 'loaded', 'active', 'error', 'unavailable']),
+  iconUrl: z.string().max(512).optional(),
 });
 
 export const modelInfoSchema = z.object({
@@ -274,6 +288,10 @@ export const agentEventSchema = z.discriminatedUnion('type', [
   eventBaseSchema.extend({
     type: z.literal('tool-activity'),
     activity: toolActivitySchema,
+  }),
+  eventBaseSchema.extend({
+    type: z.literal('tool-group-activity'),
+    activity: toolGroupActivitySchema,
   }),
   eventBaseSchema.extend({
     type: z.literal('reasoning-activity'),
@@ -316,6 +334,7 @@ export type ToolPermissionMode = z.infer<typeof toolPermissionModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentStage = z.infer<typeof agentStageSchema>;
 export type ToolActivity = z.infer<typeof toolActivitySchema>;
+export type ToolGroupActivity = z.infer<typeof toolGroupActivitySchema>;
 export type ReasoningSegment = z.infer<typeof reasoningSegmentSchema>;
 export type ModelInfo = z.infer<typeof modelInfoSchema>;
 export type ChatPromptMessage = z.infer<typeof messageSchema>;

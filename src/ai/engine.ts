@@ -27,10 +27,19 @@ import type {
 import { runAgentUnified } from './modes/agent/graph.node';
 import { runAsk } from './modes/ask/ask.node';
 import {
+  getMcpToolGroupId,
+  getNativeToolGroupId,
+  getNativeToolGroupMetadata,
   getToolsForNode,
   redactToolInputForDisplay,
   type ToolNode,
 } from './tools';
+import { getActiveToolNames } from './tools/tool-activation';
+import {
+  buildToolGroupCatalogue,
+  createToolGroupSelector,
+  PRELOADED_TOOL_GROUP_IDS,
+} from './tools/tool-group-selector';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
 registerTelemetry(
@@ -89,23 +98,143 @@ export async function generateModelResponse(
   node: ToolNode,
   systemPrompt: string,
 ) {
-  const tools = getToolsForNode('chat', node, {
-    runtime: options.toolRuntime,
-    runId: options.runId,
-    conversationId: options.conversationId,
-    signal: options.signal,
-    requestApproval: options.requestToolApproval,
-    requestUserQuestions: options.requestUserQuestions,
-    internetEnabled: options.internetEnabled,
-    toolPermissionMode: options.toolPermissionMode,
-  });
+  const toolGroupSelector = createToolGroupSelector();
+  const latestUserMessage =
+    [...messages].reverse().find((message) => message.role === 'user')
+      ?.content ?? '';
+
+  const recentUserContext = messages
+    .filter((message) => message.role === 'user')
+    .slice(-3)
+    .map((message) =>
+      typeof message.content === 'string' ? message.content : '',
+    )
+    .join('\n');
+  const dynamicToolActivation =
+    node === NODES.executor && options.mode === 'agent';
+  let loadedGroupIds: Set<string> | undefined;
+  if (dynamicToolActivation) {
+    const availableGroupIds = new Set(
+      options.toolRuntime.getAvailableToolGroups().map((group) => group.id),
+    );
+
+    // Group activation is scoped to this agent run. The keyword selector is
+    // only a first-pass optimization; the agent can activate any other
+    // available group with load_tool_groups.
+    options.toolRuntime.beginToolGroupRun(
+      options.conversationId,
+      PRELOADED_TOOL_GROUP_IDS,
+    );
+    const currentState = options.toolRuntime.getToolGroupState(
+      options.conversationId,
+    );
+    const selectedGroups = toolGroupSelector.selectGroupsForRequest(
+      recentUserContext,
+      options.conversationId,
+      currentState.loadedGroups,
+      availableGroupIds,
+    );
+
+    if (selectedGroups.length > 0) {
+      await options.toolRuntime.loadToolGroups(
+        selectedGroups,
+        options.conversationId,
+      );
+    }
+
+    loadedGroupIds = currentState.loadedGroups;
+  }
+
+  // Attribute MCP tool executions to the tool group that owns them. This is
+  // presentation metadata only; execution permissions are still enforced by
+  // the existing approval checks in the tool registry.
+  const resolveToolIntegration = (
+    toolName: string,
+  ): Pick<
+    ToolActivity,
+    'groupId' | 'pluginName' | 'displayName' | 'iconUrl'
+  > => {
+    const groupFor = (groupId: string | undefined) => {
+      if (!groupId) return undefined;
+      return toolGroupSelector.getGroupById(groupId);
+    };
+
+    const nativeGroupId = getNativeToolGroupMetadata(toolName)?.groupId;
+    if (nativeGroupId) {
+      const nativeGroup = groupFor(nativeGroupId);
+      return {
+        groupId: nativeGroupId,
+        ...(nativeGroup
+          ? {
+              pluginName: nativeGroup.pluginName,
+              displayName: nativeGroup.displayName,
+            }
+          : {}),
+        ...(nativeGroup?.iconUrl ? { iconUrl: nativeGroup.iconUrl } : {}),
+      };
+    }
+
+    const record = options.toolRuntime
+      .getAvailableMcpTools?.()
+      .find((mcpTool) => mcpTool.id === toolName);
+    if (!record) return {};
+    const mcpGroupId = getMcpToolGroupId(record);
+    const mcpGroup = groupFor(mcpGroupId);
+    if (!mcpGroupId) return {};
+    return {
+      groupId: mcpGroupId,
+      ...(mcpGroup
+        ? { pluginName: mcpGroup.pluginName, displayName: mcpGroup.displayName }
+        : {}),
+      ...(mcpGroup?.iconUrl ? { iconUrl: mcpGroup.iconUrl } : {}),
+    };
+  };
+
+  const tools = getToolsForNode(
+    'chat',
+    node,
+    {
+      runtime: options.toolRuntime,
+      runId: options.runId,
+      conversationId: options.conversationId,
+      signal: options.signal,
+      requestApproval: options.requestToolApproval,
+      requestUserQuestions: options.requestUserQuestions,
+      internetEnabled: options.internetEnabled,
+      toolPermissionMode: options.toolPermissionMode,
+    },
+    loadedGroupIds,
+    dynamicToolActivation,
+  );
+
+  const toolNames = Object.keys(tools);
+  const mcpTools =
+    node === NODES.executor && options.toolPermissionMode !== 'read-only'
+      ? (options.toolRuntime.getAvailableMcpTools?.() ?? [])
+      : [];
+  const getActiveTools = (loadedGroups: ReadonlySet<string>) =>
+    getActiveToolNames(toolNames, mcpTools, loadedGroups);
+
+  const availableToolGroups = dynamicToolActivation
+    ? options.toolRuntime
+        .getAvailableToolGroups()
+        .filter(
+          (group) =>
+            toolNames.some(
+              (toolName) => getNativeToolGroupId(toolName) === group.id,
+            ) ||
+            mcpTools.some((mcpTool) => getMcpToolGroupId(mcpTool) === group.id),
+        )
+    : [];
+  const toolGroupCatalogue =
+    dynamicToolActivation && availableToolGroups.length > 0
+      ? buildToolGroupCatalogue(availableToolGroups)
+      : '';
+
   const promptMessages =
     provider.kind === 'google'
       ? ensureGooglePromptEndsWithUser(messages, node)
       : messages;
-  const latestUserMessage =
-    [...messages].reverse().find((message) => message.role === 'user')
-      ?.content ?? '';
   const conversationContext = options.toolRuntime.getConversationContext?.(
     options.conversationId,
     typeof latestUserMessage === 'string' ? latestUserMessage : '',
@@ -113,13 +242,28 @@ export async function generateModelResponse(
 
   const result = streamText({
     model: getLanguageModel(provider),
-    system: conversationContext
-      ? `${systemPrompt}\n\n${conversationContext}`
-      : systemPrompt,
+    system: [systemPrompt, toolGroupCatalogue, conversationContext]
+      .filter(Boolean)
+      .join('\n\n'),
     messages: promptMessages,
     abortSignal: options.signal,
     tools,
     stopWhen: stepCountIs(25),
+    ...(dynamicToolActivation && loadedGroupIds
+      ? {
+          activeTools: getActiveTools(loadedGroupIds),
+          // All supported provider adapters run through the AI SDK's
+          // streamText, so prepareStep/activeTools apply uniformly. Only
+          // translate the current loaded-group state into the active tool list;
+          // group selection happens before the run or through load_tool_groups.
+          prepareStep: () => ({
+            activeTools: getActiveTools(
+              options.toolRuntime.getToolGroupState(options.conversationId)
+                .loadedGroups,
+            ),
+          }),
+        }
+      : {}),
   });
 
   let response = '';
@@ -219,6 +363,7 @@ export async function generateModelResponse(
             input: formatToolValue(
               redactToolInputForDisplay(part.toolName, part.input),
             ),
+            ...resolveToolIntegration(part.toolName),
           });
           break;
         case 'tool-result':
@@ -230,6 +375,7 @@ export async function generateModelResponse(
               redactToolInputForDisplay(part.toolName, part.input),
             ),
             output: formatToolValue(part.output),
+            ...resolveToolIntegration(part.toolName),
           });
           break;
         case 'tool-error':
@@ -241,6 +387,7 @@ export async function generateModelResponse(
               redactToolInputForDisplay(part.toolName, part.input),
             ),
             error: formatToolError(part.error),
+            ...resolveToolIntegration(part.toolName),
           });
           break;
         case 'error':

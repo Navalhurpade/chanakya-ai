@@ -79,6 +79,7 @@ import { useChatStore } from './stores/chat-store';
 import type { SkillRecord } from './shared/skill-contracts';
 import { McpMarketplaceSettingsPanel } from './components/McpMarketplaceSettings';
 import { GoogleSettingsPanel } from './components/GoogleSettings';
+import { ToolIntegrationIndicators } from './components/ToolIntegrationIndicators';
 import { generatedFileInputSchema, type GeneratedFileInput } from './shared/generated-file-contracts';
 import './index.css';
 
@@ -362,6 +363,12 @@ function App() {
     .reverse()
     .find((message) => message.role === 'assistant');
   const monitorIsRunning = activeRun?.conversationId === activeId && monitorMessage?.status === 'streaming';
+  const activeRunMessage = useMemo(() => {
+    if (!activeRun || activeRun.conversationId !== activeId) return undefined;
+    return activeConversation?.messages.find(
+      (message) => message.id === activeRun.assistantMessageId,
+    );
+  }, [activeRun, activeId, activeConversation?.messages]);
 
   useEffect(() => {
     if (hasMessages && chatRef.current) {
@@ -452,6 +459,9 @@ function App() {
           break;
         case 'tool-activity':
           store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
+          break;
+        case 'tool-group-activity':
+          store.upsertAssistantToolGroupActivity(event.conversationId, event.assistantMessageId, event.activity);
           break;
         case 'reasoning-activity':
           store.upsertAssistantReasoningSegment(event.conversationId, event.assistantMessageId, event.activity);
@@ -1261,6 +1271,10 @@ function App() {
                 )}
               </div>
               <div className="composer-actions">
+                <ToolIntegrationIndicators
+                  groupActivities={activeRunMessage?.toolGroupActivities}
+                  toolActivities={activeRunMessage?.toolActivities}
+                />
                 {activeRun ? (
                   <button
                     type="button"
@@ -2429,7 +2443,7 @@ function getTodoItemsFromActivities(activities: ToolActivity[] | undefined): Arr
   const latestTodoActivity = activities
     .filter((a) => a.toolName === 'manage_todo' && a.status === 'complete')
     .at(-1);
-  if (!latestTodoActivity) return null;
+  if (!latestTodoActivity || !latestTodoActivity.output) return null;
   try {
     const parsed = JSON.parse(latestTodoActivity.output);
     if (parsed?.items && Array.isArray(parsed.items)) {

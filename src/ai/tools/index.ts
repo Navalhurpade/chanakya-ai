@@ -67,6 +67,8 @@ import {
   installMcpServerToolInputSchema,
   installMcpServerToolOutputSchema,
 } from './mcp-install.tool';
+import type { ToolGroupMetadata } from '../../shared/tools-contracts';
+import { BUILTIN_TOOL_GROUP_IDS } from './tool-group-selector';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -87,13 +89,17 @@ type ToolDefinition = {
   nodes: readonly ToolNode[];
   requiresInternet?: boolean;
   permission?: 'action';
+  group?: ToolGroupMetadata;
   create: (context: ToolRegistryContext) => ToolSet[string];
 };
 
-const toolsRegistry = {
+// Tools without group metadata are core and always available. All other
+// built-in groups are loaded on demand in Agent mode.
+const toolsRegistry: Record<string, ToolDefinition> = {
   get_environment: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.environment, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'get_environment',
@@ -103,9 +109,56 @@ const toolsRegistry = {
         context,
       ),
   },
+  load_tool_groups: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      tool({
+        description:
+          'Activate one or more inactive tool groups by ID so their tool schemas become available. Use this when a needed capability is listed in the available tool group catalogue but its tools are not currently available. Multiple groups can be activated in one call. Activated tools become available on the next model step and remain active for the rest of this run.',
+        inputSchema: z.object({
+          groups: z.array(z.string().min(1).max(128)).min(1).max(10),
+        }),
+        outputSchema: z.object({
+          activated: z.array(z.string()),
+          alreadyActive: z.array(z.string()),
+          unavailable: z.array(z.string()),
+          message: z.string().max(1_000),
+        }),
+        execute: async ({ groups }) => {
+          const result = await context.runtime.loadToolGroups(
+            groups,
+            context.conversationId,
+          );
+          const parts = [
+            result.loaded.length
+              ? `Activated: ${result.loaded.join(', ')}.`
+              : '',
+            result.alreadyLoaded.length
+              ? `Already active: ${result.alreadyLoaded.join(', ')}.`
+              : '',
+            result.unavailable.length
+              ? `Unavailable: ${result.unavailable.join(', ')}.`
+              : '',
+          ].filter(Boolean);
+          const activationSuffix = result.loaded.length
+            ? ' Newly activated tools are available on the next model step.'
+            : '';
+          return {
+            activated: result.loaded,
+            alreadyActive: result.alreadyLoaded,
+            unavailable: result.unavailable,
+            message: parts.length
+              ? `${parts.join(' ')}${activationSuffix}`
+              : 'No groups were requested.',
+          };
+        },
+      }),
+  },
   ask_user: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.core, internal: true },
     create: (context: ToolRegistryContext) =>
       tool({
         description:
@@ -127,10 +180,11 @@ const toolsRegistry = {
   suggest_agent_mode: {
     scopes: ['chat'],
     nodes: [NODES.ask],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.core, internal: true },
     create: (context: ToolRegistryContext) =>
       tool({
         description:
-          'Suggest continuing in Agent mode when the task needs workspace changes or would benefit from active tool use. Write a brief, task-specific explanation of what you can do next. This tool pauses and waits for the user to choose Continue in Agent mode or Stay in Ask mode. Do not continue generating until they choose, and do not ask again for the same request if they stay in Ask mode.',
+          'Offer to continue in Agent mode when the request needs workspace changes or active tool use, such as editing or creating files, running commands or tests, installing packages, or making any other system change. Call this immediately instead of refusing the request, saying you cannot do it, or asking the user how to proceed. Do not use ask_user for this decision. Do not call this when the conversation permission mode is Read-only, because Agent mode is also blocked; explain that actions must be allowed instead. Write a brief, task-specific explanation of what Agent mode will do. This tool pauses and waits for the user to choose Continue in Agent mode or Stay in Ask mode. Do not continue generating until they choose, and do not ask again for the same request if they stay in Ask mode.',
         inputSchema: agentModeSuggestionToolInputSchema,
         outputSchema: agentModeSuggestionToolOutputSchema,
         execute: async ({ message }, options) => {
@@ -175,6 +229,7 @@ const toolsRegistry = {
   create_downloadable_file: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.environment, internal: true },
     create: () =>
       tool({
         description:
@@ -191,6 +246,7 @@ const toolsRegistry = {
   memory_search: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.memory, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'memory_search',
@@ -204,6 +260,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.memory, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'memory_save',
@@ -218,6 +275,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.memory, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'memory_update',
@@ -232,6 +290,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.memory, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'memory_delete',
@@ -245,6 +304,7 @@ const toolsRegistry = {
   manage_todo: {
     scopes: ['chat'],
     nodes: [NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.core, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'manage_todo',
@@ -257,6 +317,7 @@ const toolsRegistry = {
   use_skill: {
     scopes: ['chat'],
     nodes: [NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.skills, internal: true },
     create: (context: ToolRegistryContext) =>
       tool({
         description:
@@ -277,6 +338,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.terminal, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'terminal',
@@ -291,6 +353,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
     requiresInternet: true,
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.web, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'search_web',
@@ -304,6 +367,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
     requiresInternet: true,
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.web, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'scrape_web',
@@ -316,6 +380,7 @@ const toolsRegistry = {
   read_file: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.filesystem, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'read_file',
@@ -328,6 +393,7 @@ const toolsRegistry = {
   list_files: {
     scopes: ['chat'],
     nodes: [NODES.ask, NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.filesystem, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'list_files',
@@ -341,6 +407,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.filesystem, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'edit_file',
@@ -355,6 +422,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.filesystem, internal: true },
     create: (context: ToolRegistryContext) =>
       createRuntimeTool(
         'write_file',
@@ -368,6 +436,7 @@ const toolsRegistry = {
   find_mcp_server: {
     scopes: ['chat'],
     nodes: [NODES.executor],
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.mcpManagement, internal: true },
     create: (context: ToolRegistryContext) =>
       tool({
         description:
@@ -388,6 +457,7 @@ const toolsRegistry = {
     scopes: ['chat'],
     nodes: [NODES.executor],
     permission: 'action',
+    group: { groupId: BUILTIN_TOOL_GROUP_IDS.mcpManagement, internal: true },
     create: (context: ToolRegistryContext) =>
       tool({
         description:
@@ -415,7 +485,7 @@ const toolsRegistry = {
         },
       }),
   },
-} satisfies Record<string, ToolDefinition>;
+};
 
 async function enforceActionPermission(
   name: string,
@@ -492,6 +562,8 @@ export function getToolsForNode(
   scope: ToolScope,
   node: ToolNode,
   context: ToolRegistryContext,
+  loadedGroupIds?: Set<string>,
+  includeInactiveGroups = false,
 ): ToolSet {
   const tools: ToolSet = Object.fromEntries(
     Object.entries(toolsRegistry)
@@ -499,12 +571,17 @@ export function getToolsForNode(
         ([, definition]) =>
           definition.scopes.includes(scope) &&
           definition.nodes.some((registeredNode) => registeredNode === node) &&
+          // Ask mode is strictly read-only.
+          (node !== NODES.ask || definition.permission !== 'action') &&
           (context.toolPermissionMode !== 'read-only' ||
             !('permission' in definition) ||
             definition.permission !== 'action') &&
           (context.internetEnabled ||
             !('requiresInternet' in definition) ||
-            !definition.requiresInternet),
+            !definition.requiresInternet) &&
+          (includeInactiveGroups ||
+            !definition.group?.groupId ||
+            (loadedGroupIds?.has(definition.group.groupId) ?? true)),
       )
       .map(([name, definition]) => [name, definition.create(context)]),
   );
@@ -514,11 +591,56 @@ export function getToolsForNode(
     context.toolPermissionMode !== 'read-only' &&
     context.runtime.getAvailableMcpTools
   ) {
-    for (const mcpTool of context.runtime.getAvailableMcpTools()) {
+    const allMcpTools = context.runtime.getAvailableMcpTools();
+    const toolGroupState = context.runtime.getToolGroupState?.(
+      context.conversationId,
+    );
+    const loadedGroups = toolGroupState?.loadedGroups ?? loadedGroupIds;
+
+    for (const mcpTool of allMcpTools) {
+      if (!includeInactiveGroups && loadedGroups && loadedGroups.size > 0) {
+        const mcpServerGroup = getMcpToolGroupId(mcpTool);
+        if (mcpServerGroup && !loadedGroups.has(mcpServerGroup)) {
+          continue;
+        }
+      }
       tools[mcpTool.id] = createMcpRuntimeTool(context, mcpTool);
     }
   }
   return tools;
+}
+
+export function getMcpToolGroupId(mcpTool: {
+  serverName: string;
+}): string | undefined {
+  const serverName = mcpTool.serverName.toLowerCase();
+  if (serverName.includes('gmail')) return 'gmail';
+  if (serverName.includes('drive')) return 'google-drive';
+  if (serverName.includes('calendar')) return 'google-calendar';
+  if (serverName.includes('github')) return 'github';
+  if (serverName.includes('slack')) return 'slack';
+  if (serverName.includes('notion')) return 'notion';
+  return undefined;
+}
+
+/**
+ * Returns the activation group for a native registry tool, including internal
+ * built-in groups. Used for on-demand tool activation.
+ */
+export function getNativeToolGroupId(toolName: string): string | undefined {
+  return toolsRegistry[toolName]?.group?.groupId;
+}
+
+/**
+ * Returns integration metadata for a native registry tool, if any. Internal
+ * on-demand groups are excluded so built-in tools never appear as integrations.
+ * Filtering already happens in getToolsForNode via the same metadata.
+ */
+export function getNativeToolGroupMetadata(
+  toolName: string,
+): ToolGroupMetadata | undefined {
+  const group = toolsRegistry[toolName]?.group;
+  return group?.internal ? undefined : group;
 }
 
 function createMcpRuntimeTool(

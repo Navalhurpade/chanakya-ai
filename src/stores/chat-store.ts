@@ -6,6 +6,7 @@ import type {
   ModelInfo,
   ReasoningSegment,
   ToolActivity,
+  ToolGroupActivity,
   ToolPermissionMode,
 } from '../shared/chat-contracts';
 import type { AttachedFile } from '../shared/attachment-contracts';
@@ -24,6 +25,7 @@ export type ChatMessage = {
   agentStage?: AgentStage;
   modelInfo?: ModelInfo;
   toolActivities?: ToolActivity[];
+  toolGroupActivities?: ToolGroupActivity[];
   reasoningSegments?: ReasoningSegment[];
 };
 
@@ -92,6 +94,11 @@ type ChatStore = {
     conversationId: string,
     messageId: string,
     activity: ReasoningSegment,
+  ) => void;
+  upsertAssistantToolGroupActivity: (
+    conversationId: string,
+    messageId: string,
+    activity: ToolGroupActivity,
   ) => void;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
   failAssistantMessage: (
@@ -333,6 +340,32 @@ export const useChatStore = create<ChatStore>()(
                         existingIndex < 0
                           ? [...segments, activity]
                           : segments.map((item, index) =>
+                              index === existingIndex ? activity : item,
+                            ),
+                    };
+                  }),
+                }
+              : conversation,
+          ),
+        })),
+      upsertAssistantToolGroupActivity: (conversationId, messageId, activity) =>
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) => {
+                    if (message.id !== messageId) return message;
+                    const groupActivities = message.toolGroupActivities ?? [];
+                    const existingIndex = groupActivities.findIndex(
+                      (item) => item.groupId === activity.groupId,
+                    );
+                    return {
+                      ...message,
+                      toolGroupActivities:
+                        existingIndex < 0
+                          ? [...groupActivities, activity]
+                          : groupActivities.map((item, index) =>
                               index === existingIndex ? activity : item,
                             ),
                     };

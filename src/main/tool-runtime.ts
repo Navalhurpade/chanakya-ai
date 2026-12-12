@@ -1,6 +1,7 @@
 import type {
   ToolExecutionContext,
   ToolExecutionResult,
+  ToolGroupState,
   ToolInvocation,
   ToolRuntime,
 } from '../shared/tools-contracts';
@@ -35,6 +36,8 @@ import type { SkillStore } from './skill-store';
 import type { McpClientManager } from './mcp-client-manager';
 import type { McpMarketplaceInstaller } from './mcp-installer';
 import type { McpServerLookupService } from './mcp-lookup';
+import { createToolGroupSelector } from '../ai/tools/tool-group-selector';
+import { getMcpToolGroupId } from '../ai/tools';
 
 type SearchProviderLoader = () => Promise<StoredSearchProvider>;
 type TodoItem = {
@@ -47,6 +50,14 @@ type ConversationTodoList = {
   items: TodoItem[];
 };
 
+type ToolGroupActivityEmitter = (activity: {
+  groupId: string;
+  pluginName: string;
+  displayName: string;
+  status: 'loading' | 'loaded' | 'active' | 'error' | 'unavailable';
+  iconUrl?: string;
+}) => void;
+
 export function createDesktopToolRuntime(
   terminalRuntime: DesktopTerminalRuntime,
   loadSearchProvider: SearchProviderLoader,
@@ -55,8 +66,27 @@ export function createDesktopToolRuntime(
   mcpClientManager?: McpClientManager,
   mcpLookup?: McpServerLookupService,
   mcpInstaller?: McpMarketplaceInstaller,
+  onToolGroupActivity?: ToolGroupActivityEmitter,
 ): ToolRuntime {
   const todoLists = new Map<string, ConversationTodoList>();
+  const toolGroupStates = new Map<string, ToolGroupState>();
+  const toolGroupSelector = createToolGroupSelector();
+
+  const getConnectedMcpGroupIds = () => {
+    const connected = new Set<string>();
+    for (const tool of mcpClientManager?.getAvailableTools() ?? []) {
+      const groupId = getMcpToolGroupId(tool);
+      if (groupId) connected.add(groupId);
+    }
+    return connected;
+  };
+
+  const getAvailableGroups = () => {
+    const connected = getConnectedMcpGroupIds();
+    return toolGroupSelector
+      .getAllGroups()
+      .filter((group) => group.internal || connected.has(group.id));
+  };
 
   return {
     getAvailableMcpTools() {
@@ -250,6 +280,88 @@ export function createDesktopToolRuntime(
         );
       }
       return sections.length ? sections.join('\n\n') : undefined;
+    },
+    getAvailableToolGroups() {
+      return getAvailableGroups();
+    },
+    getToolGroupState(conversationId: string): ToolGroupState {
+      if (!toolGroupStates.has(conversationId)) {
+        toolGroupStates.set(conversationId, {
+          loadedGroups: new Set(),
+          activeGroups: new Set(),
+          groupLoadCount: new Map(),
+        });
+      }
+      return toolGroupStates.get(conversationId)!;
+    },
+    beginToolGroupRun(conversationId, preloadedGroupIds) {
+      const state = this.getToolGroupState(conversationId);
+      state.loadedGroups.clear();
+      state.activeGroups.clear();
+      state.groupLoadCount.clear();
+
+      for (const groupId of preloadedGroupIds) {
+        if (!toolGroupSelector.getGroupById(groupId)) continue;
+        state.loadedGroups.add(groupId);
+        state.activeGroups.add(groupId);
+      }
+    },
+    async loadToolGroups(groupIds, conversationId) {
+      const state = this.getToolGroupState(conversationId);
+      const availableGroupIds = new Set(
+        getAvailableGroups().map((group) => group.id),
+      );
+      const validation = toolGroupSelector.validateGroupLoadRequest(
+        groupIds,
+        conversationId,
+        state.loadedGroups,
+        availableGroupIds,
+      );
+
+      for (const groupId of validation.valid) {
+        const group = toolGroupSelector.getGroupById(groupId);
+        if (group && !group.internal && onToolGroupActivity) {
+          onToolGroupActivity({
+            groupId: group.id,
+            pluginName: group.pluginName,
+            displayName: group.displayName,
+            status: 'loading',
+            iconUrl: group.iconUrl,
+          });
+        }
+
+        state.loadedGroups.add(groupId);
+        state.activeGroups.add(groupId);
+
+        if (group && !group.internal && onToolGroupActivity) {
+          onToolGroupActivity({
+            groupId: group.id,
+            pluginName: group.pluginName,
+            displayName: group.displayName,
+            status: 'loaded',
+            iconUrl: group.iconUrl,
+          });
+        }
+      }
+
+      for (const groupId of validation.unavailable) {
+        const group = toolGroupSelector.getGroupById(groupId);
+        if (group && !group.internal && onToolGroupActivity) {
+          onToolGroupActivity({
+            groupId: group.id,
+            pluginName: group.pluginName,
+            displayName: group.displayName,
+            status: 'unavailable',
+            iconUrl: group.iconUrl,
+          });
+        }
+      }
+
+      return {
+        loaded: validation.valid,
+        alreadyLoaded: validation.alreadyLoaded,
+        unavailable: validation.unavailable,
+      };
     },
   };
 }

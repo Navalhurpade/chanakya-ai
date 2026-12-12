@@ -36,7 +36,7 @@ export type TerminalRuntimeOptions = {
   onOutput?: (event: TerminalOutputEvent) => void;
 };
 
-export class DesktopTerminalRuntime implements ToolRuntime {
+export class DesktopTerminalRuntime implements Pick<ToolRuntime, 'execute'> {
   private readonly sessions = new Map<string, TerminalSession>();
   private readonly timeoutMs: number;
   private readonly maxOutputBytes: number;

@@ -1,5 +1,5 @@
 import './main/load-env';
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
@@ -34,6 +34,21 @@ if (started) {
   app.quit();
 }
 
+const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
+
+// Opens web links in the user's default browser and ignores anything else
+// (file:, javascript:, custom app schemes) so a hostile response cannot hand
+// the OS an arbitrary URI.
+const openExternalLink = (rawUrl) => {
+  try {
+    const url = new URL(rawUrl);
+    if (!EXTERNAL_PROTOCOLS.has(url.protocol)) return;
+    void shell.openExternal(url.toString()).catch(() => {});
+  } catch {
+    // Not a valid absolute URL, nothing to open.
+  }
+};
+
 const createWindow = () => {
   const indexPath = path.join(
     __dirname,
@@ -61,13 +76,39 @@ const createWindow = () => {
   };
   mainWindow.on('maximize', publishMaximizeState);
   mainWindow.on('unmaximize', publishMaximizeState);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Removing the application menu also removes its built-in accelerators,
+  // including the DevTools toggle. Handle the shortcut ourselves so
+  // Ctrl+Shift+I (and F12) keeps working.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = input.key.toLowerCase();
+    const wantsDevTools =
+      key === 'f12' ||
+      (input.control && input.shift && key === 'i') ||
+      (input.meta && input.alt && key === 'i');
+    if (!wantsDevTools) return;
+    event.preventDefault();
+    if (mainWindow.webContents.isDevToolsOpened()) {
+      mainWindow.webContents.closeDevTools();
+    } else {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+  });
+  // Links in chat responses are plain anchors. Without this the app's own
+  // navigation guards silently swallow them, so a click on an https link looks
+  // live but does nothing. External links belong in the user's browser instead.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalLink(url);
+    return { action: 'deny' };
+  });
   mainWindow.webContents.on('will-navigate', (event, destination) => {
     const allowed = MAIN_WINDOW_VITE_DEV_SERVER_URL
       ? new URL(destination).origin ===
         new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
       : destination === pathToFileURL(indexPath).href;
-    if (!allowed) event.preventDefault();
+    if (allowed) return;
+    event.preventDefault();
+    openExternalLink(destination);
   });
 
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -209,6 +250,9 @@ app.whenReady().then(async () => {
       mcpClientManager,
       mcpLookup,
       mcpInstaller,
+      (activity) => {
+        agent.publishToolGroupActivity(activity);
+      },
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
