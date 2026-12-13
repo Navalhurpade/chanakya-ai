@@ -232,7 +232,7 @@ test('limits memory mutation tools to Agent mode and write-enabled permission mo
       requestApproval: async () => 'approved',
       requestUserQuestions: async () => [],
       internetEnabled: false,
-      toolPermissionMode: permissionMode,
+      getToolPermissionMode: () => permissionMode,
     });
 
   const askTools = buildTools(NODES.ask, 'allow-conversation');

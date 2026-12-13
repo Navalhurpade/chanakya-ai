@@ -9,6 +9,7 @@ export const chatChannels = {
   cancelRun: 'chat:cancel-run',
   decideToolApproval: 'chat:decide-tool-approval',
   answerUserQuestions: 'chat:answer-user-questions',
+  setToolPermissionMode: 'chat:set-tool-permission-mode',
   event: 'chat:event',
 } as const;
 
@@ -48,6 +49,7 @@ export const sendMessageInputSchema = z
     conversationId: conversationIdSchema,
     assistantMessageId: z.string().uuid(),
     providerId: z.string().uuid(),
+    model: z.string().trim().min(1).max(200).optional(),
     internetEnabled: z.boolean(),
     toolPermissionMode: toolPermissionModeSchema.default('ask'),
     messages: z.array(messageSchema).min(1).max(100),
@@ -77,6 +79,11 @@ export const sendMessageInputSchema = z
 
 export const cancelRunInputSchema = z.object({
   runId: z.string().uuid(),
+});
+
+export const setToolPermissionModeInputSchema = z.object({
+  conversationId: conversationIdSchema,
+  mode: toolPermissionModeSchema,
 });
 
 export const toolApprovalDecisionSchema = z.object({
@@ -329,6 +336,9 @@ export const cancelledChatRunSchema = z.object({
 });
 
 export type SendMessageInput = z.infer<typeof sendMessageInputSchema>;
+export type SetToolPermissionModeInput = z.infer<
+  typeof setToolPermissionModeInputSchema
+>;
 export type ChatMode = z.infer<typeof chatModeSchema>;
 export type ToolPermissionMode = z.infer<typeof toolPermissionModeSchema>;
 export type AgentEvent = z.infer<typeof agentEventSchema>;

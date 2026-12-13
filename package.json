@@ -13,6 +13,8 @@
   "main": ".vite/build/main.cjs",
   "scripts": {
     "start": "electron-forge start",
+    "clean": "node -e \"for (const d of ['out', '.vite']) require('fs').rmSync(d, { recursive: true, force: true })\"",
+    "build": "npm run clean && electron-forge package",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "release": "electron-forge release",
@@ -20,11 +22,14 @@
     "lint:fix": "oxlint --fix && oxfmt --write",
     "typecheck": "tsc --noEmit",
     "test:memory": "tsx --test tests/memory.test.ts",
+    "test:permissions": "tsx --test tests/permission-mode.test.ts",
+    "test:providers": "tsx --test tests/providers.test.ts",
     "test:skills": "tsx --test tests/skills.test.ts",
     "test:mcp": "tsx --test tests/mcp.test.ts",
     "test:google": "tsx --test tests/google.test.ts",
     "test:tool-indicators": "tsx --test tests/tool-indicators.test.ts",
-    "test:tool-groups": "tsx --test tests/tool-groups.test.ts"
+    "test:tool-groups": "tsx --test tests/tool-groups.test.ts",
+    "test:email": "tsx --test tests/email.test.ts tests/email-tool.test.ts"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

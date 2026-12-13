@@ -53,7 +53,13 @@ import {
 import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Provider, ProviderKind, ProviderSettings, SaveProviderInput } from './shared/provider-contracts';
+import type {
+  Provider,
+  ProviderKind,
+  ProviderModel,
+  ProviderSettings,
+  SaveProviderInput,
+} from './shared/provider-contracts';
 import { MAX_ATTACHMENTS_PER_MESSAGE, type AttachedFile } from './shared/attachment-contracts';
 import type { SaveSearchProviderInput, SearchProviderSettings } from './shared/search-provider-contracts';
 import type { MemoryListInput, MemoryRecord, MemoryType } from './shared/memory-contracts';
@@ -80,6 +86,8 @@ import type { SkillRecord } from './shared/skill-contracts';
 import { McpMarketplaceSettingsPanel } from './components/McpMarketplaceSettings';
 import { GoogleSettingsPanel } from './components/GoogleSettings';
 import { ToolIntegrationIndicators } from './components/ToolIntegrationIndicators';
+import { EmailCard } from './components/EmailCards';
+import { deriveEmailCardState } from './components/email-card-state';
 import { generatedFileInputSchema, type GeneratedFileInput } from './shared/generated-file-contracts';
 import './index.css';
 
@@ -250,6 +258,7 @@ function App() {
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   const [internetEnabled, setInternetEnabled] = useState(false);
   const [draftPermissionMode, setDraftPermissionMode] = useState<ToolPermissionMode>('ask');
+  const [draftModel, setDraftModel] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
   const [windowMaximized, setWindowMaximized] = useState(false);
@@ -323,6 +332,13 @@ function App() {
   const selectedProvider = providerSettings.providers.find(
     (provider) => provider.id === selectedProviderId && provider.enabled,
   );
+  const selectedModel = selectedProvider
+    ? activeConversation
+      ? activeConversation.providerId === selectedProvider.id
+        ? (activeConversation.model ?? selectedProvider.model)
+        : selectedProvider.model
+      : (draftModel ?? selectedProvider.model)
+    : null;
   const searchProviderReady = Boolean(searchProviderSettings.enabled && searchProviderSettings.url);
   const visibleConversations = useMemo(
     () =>
@@ -395,6 +411,7 @@ function App() {
         startNewConversation();
         setChatMode('ask');
         setDraftPermissionMode('ask');
+        setDraftModel(null);
         setPermissionMenuOpen(false);
         messageRef.current?.focus();
       }
@@ -459,6 +476,15 @@ function App() {
           break;
         case 'tool-activity':
           store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
+          if (event.activity.status !== 'awaiting-approval') {
+            setApprovalQueue((queue) =>
+              queue.filter(
+                (approval) =>
+                  approval.source !== 'chat' ||
+                  approval.request.approvalId !== event.activity.toolCallId,
+              ),
+            );
+          }
           break;
         case 'tool-group-activity':
           store.upsertAssistantToolGroupActivity(event.conversationId, event.assistantMessageId, event.activity);
@@ -649,8 +675,21 @@ function App() {
   }
 
   function selectToolPermissionMode(mode: ToolPermissionMode) {
-    if (activeId && activeConversation) {
+    if (activeId) {
       useChatStore.getState().setConversationToolPermissionMode(activeId, mode);
+      void window.chanakya.chat
+        .setToolPermissionMode({ conversationId: activeId, mode })
+        .then((updated) => {
+          if (!updated || mode === 'ask') return;
+          setApprovalQueue((queue) =>
+            queue.filter(
+              (approval) =>
+                approval.source !== 'chat' ||
+                approval.request.conversationId !== activeId,
+            ),
+          );
+        })
+        .catch((error: unknown) => setToast(getErrorMessage(error)));
     } else {
       setDraftPermissionMode(mode);
     }
@@ -706,20 +745,29 @@ function App() {
     }
   }
 
-  async function chooseProvider(providerId: string | null) {
+  async function chooseModel(providerId: string, model: string) {
     try {
       const settings = await window.chanakya.providers.select(providerId);
       setProviderSettings(settings);
-      if (activeId && providerId) {
-        const provider = settings.providers.find((item) => item.id === providerId);
+      if (activeId) {
+        const provider = settings.providers.find((item) => item.id === providerId && item.enabled);
         if (provider) {
-          useChatStore.getState().setConversationProvider(activeId, provider);
+          useChatStore.getState().setConversationProvider(activeId, { id: provider.id, model });
         }
+      } else {
+        setDraftModel(model);
       }
       setModelMenuOpen(false);
     } catch (error) {
       setToast(getErrorMessage(error));
     }
+  }
+
+  async function chooseProvider(providerId: string | null) {
+    if (!providerId) return;
+    const provider = providerSettings.providers.find((item) => item.id === providerId);
+    if (!provider) return;
+    await chooseModel(provider.id, provider.model);
   }
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
@@ -736,7 +784,9 @@ function App() {
   async function runChatMessage(content: string, messageAttachments: AttachedFile[], mode: ChatMode) {
     const submitted = submitMessage(
       content,
-      selectedProvider ? { id: selectedProvider.id, model: selectedProvider.model } : null,
+      selectedProvider
+        ? { id: selectedProvider.id, model: selectedModel ?? selectedProvider.model }
+        : null,
       messageAttachments,
       toolPermissionMode,
       mode,
@@ -773,6 +823,7 @@ function App() {
         ...run,
         mode,
         providerId: selectedProvider.id,
+        ...(selectedModel ? { model: selectedModel } : {}),
         internetEnabled,
         toolPermissionMode,
         messages,
@@ -917,6 +968,7 @@ function App() {
             startNewConversation();
             setChatMode('ask');
             setDraftPermissionMode('ask');
+            setDraftModel(null);
             setPermissionMenuOpen(false);
             messageRef.current?.focus();
           }}
@@ -1081,7 +1133,7 @@ function App() {
                       void showSettings();
                     }}
                   >
-                    {selectedProvider ? `${selectedProvider.name} / ${selectedProvider.model}` : 'Choose a model'}
+                    {selectedProvider ? `${selectedProvider.name} / ${selectedModel ?? selectedProvider.model}` : 'Choose a model'}
                     <ArrowUpRight size={13} />
                   </button>
                 </section>
@@ -1114,6 +1166,7 @@ function App() {
                 <Message
                   key={message.id ?? `${activeId}-${index}`}
                   message={message}
+                  conversationId={activeConversation?.id ?? ''}
                   onOpenSettings={showSettings}
                   approval={
                     pendingApproval?.source === 'chat' && pendingApproval.request.assistantMessageId === message.id
@@ -1238,7 +1291,9 @@ function App() {
                 >
                   <Circle className={`model-dot${selectedProvider ? ' selected' : ''}`} size={8} />
                   <span>
-                    {selectedProvider ? `${selectedProvider.name} · ${selectedProvider.model}` : 'No model selected'}
+                    {selectedProvider
+                      ? `${selectedProvider.name} · ${selectedModel ?? selectedProvider.model}`
+                      : 'No model selected'}
                   </span>
                   <ChevronDown size={14} />
                 </button>
@@ -1246,18 +1301,39 @@ function App() {
                   <div className="model-dropdown" role="menu">
                     {providerSettings.providers
                       .filter((provider) => provider.enabled)
-                      .map((provider) => (
-                        <button
-                          className="model-option"
-                          key={provider.id}
-                          onClick={() => void chooseProvider(provider.id)}
-                          role="menuitem"
-                        >
-                          <span>{provider.name}</span>
-                          <small>{provider.model}</small>
-                          {provider.id === selectedProviderId && <span className="model-current">Current</span>}
-                        </button>
-                      ))}
+                      .map((provider) => {
+                        const choices: ProviderModel[] =
+                          provider.models.length > 0
+                            ? provider.models
+                            : [{ id: provider.model }];
+                        return (
+                          <div className="model-group" key={provider.id}>
+                            <span className="model-group-name">{provider.name}</span>
+                            {choices.map((model) => {
+                              const isCurrent =
+                                provider.id === selectedProviderId &&
+                                model.id === (selectedModel ?? provider.model);
+                              return (
+                                <button
+                                  className="model-option"
+                                  key={`${provider.id}:${model.id}`}
+                                  onClick={() => void chooseModel(provider.id, model.id)}
+                                  role="menuitem"
+                                  title={
+                                    model.contextWindow
+                                      ? `${model.contextWindow.toLocaleString()} context tokens`
+                                      : model.id
+                                  }
+                                >
+                                  <span>{model.name ?? model.id}</span>
+                                  {model.name && <small>{model.id}</small>}
+                                  {isCurrent && <span className="model-current">Current</span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
                     <button
                       className="model-configure"
                       onClick={() => {
@@ -1774,6 +1850,7 @@ function formatElapsedDuration(seconds: number): string {
 
 function Message({
   message,
+  conversationId,
   onOpenSettings,
   approval,
   onApprovalDecision,
@@ -1786,6 +1863,7 @@ function Message({
   onAgentModeSuggestionDecision,
 }: {
   message: ChatMessage;
+  conversationId: string;
   onOpenSettings: () => void;
   approval?: PendingApproval;
   onApprovalDecision: (decision: 'approve' | 'deny') => void;
@@ -1914,7 +1992,17 @@ function Message({
           ))}
         {message.toolActivities?.map((activity) => {
           const file = getGeneratedFile(activity);
-          return file ? <GeneratedFileCard key={activity.toolCallId} file={file} /> : null;
+          if (file) return <GeneratedFileCard key={activity.toolCallId} file={file} />;
+          const email = deriveEmailCardState(activity, message.emailCards?.[activity.toolCallId]);
+          return email && message.id ? (
+            <EmailCard
+              key={`email-${activity.toolCallId}`}
+              conversationId={conversationId}
+              messageId={message.id}
+              toolCallId={activity.toolCallId}
+              state={email}
+            />
+          ) : null;
         })}
         {(() => {
           const todoItems = getTodoItemsFromActivities(message.toolActivities);
@@ -2531,6 +2619,7 @@ function SettingsScreen({
   const [creating, setCreating] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [saving, setSaving] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
 
   async function saveProvider(input: SaveProviderInput) {
@@ -2565,6 +2654,23 @@ function SettingsScreen({
       onSettingsChange(await window.chanakya.providers.delete(providerId));
     } catch (removeError) {
       setActionError(getErrorMessage(removeError));
+    }
+  }
+
+  async function refreshModels(provider: Provider) {
+    setActionError('');
+    setRefreshingModels(provider.id);
+    try {
+      await window.chanakya.providers.listModels({
+        providerId: provider.id,
+        kind: provider.kind,
+        allowPrivateNetwork: provider.allowPrivateNetwork,
+      });
+      onSettingsChange(await window.chanakya.providers.list());
+    } catch (refreshError) {
+      setActionError(getErrorMessage(refreshError));
+    } finally {
+      setRefreshingModels(null);
     }
   }
 
@@ -2701,7 +2807,8 @@ function SettingsScreen({
                       <h3>Provider configurations</h3>
                       <p>
                         API keys are encrypted with your operating system&apos;s secure credential storage. Saved keys
-                        are never sent back to the UI.
+                        are never sent back to the UI. Models are loaded from each provider&apos;s API so you can pick
+                        one in chat.
                       </p>
                     </div>
                   </div>
@@ -2724,7 +2831,12 @@ function SettingsScreen({
                             </span>
                             <span className="provider-info">
                               <strong>{provider.name}</strong>
-                              <small>{provider.model}</small>
+                              <small>
+                                {provider.model}
+                                {provider.models.length > 0
+                                  ? ` · ${provider.models.length} models`
+                                  : ''}
+                              </small>
                             </span>
                             <span className="provider-status">
                               {!provider.enabled ? 'Disabled' : provider.hasApiKey ? 'Key saved' : 'No API key'}
@@ -2737,6 +2849,13 @@ function SettingsScreen({
                               disabled={!provider.enabled || settings.selectedProviderId === provider.id}
                             >
                               {settings.selectedProviderId === provider.id ? 'Selected' : 'Use model'}
+                            </button>
+                            <button
+                              className="provider-action"
+                              onClick={() => void refreshModels(provider)}
+                              disabled={refreshingModels === provider.id}
+                            >
+                              {refreshingModels === provider.id ? 'Loading…' : 'Refresh models'}
                             </button>
                             <button
                               className="provider-action"
@@ -3514,6 +3633,8 @@ function ProviderForm({
   const [kind, setKind] = useState<ProviderKind>(initialKind);
   const [name, setName] = useState(provider?.name ?? defaults?.name ?? '');
   const [model, setModel] = useState(provider?.model ?? defaults?.defaultModel ?? '');
+  const [models, setModels] = useState<ProviderModel[]>(provider?.models ?? []);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '');
   const [customHeaders, setCustomHeaders] = useState('');
@@ -3526,7 +3647,48 @@ function ProviderForm({
     setKind(nextKind);
     setName(nextDefaults?.name ?? '');
     setModel(nextDefaults?.defaultModel ?? '');
+    setModels([]);
     if (nextKind !== 'custom') setBaseUrl('');
+  }
+
+  function readCustomHeaders() {
+    if (!customHeaders.trim()) return undefined;
+    const parsed: unknown = JSON.parse(customHeaders);
+    if (!isStringRecord(parsed)) {
+      throw new Error('Custom headers must be a JSON object with string values.');
+    }
+    return parsed;
+  }
+
+  async function loadModels() {
+    setFormError('');
+    let parsedHeaders: Record<string, string> | undefined;
+    try {
+      parsedHeaders = readCustomHeaders();
+    } catch {
+      setFormError('Enter custom headers as valid JSON.');
+      return;
+    }
+
+    setLoadingModels(true);
+    try {
+      const result = await window.chanakya.providers.listModels({
+        ...(provider ? { providerId: provider.id } : {}),
+        kind,
+        ...(kind === 'custom' ? { baseUrl } : {}),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        allowPrivateNetwork,
+        ...(parsedHeaders ? { customHeaders: parsedHeaders } : {}),
+      });
+      setModels(result.models);
+      if (result.models[0] && !result.models.some((item) => item.id === model)) {
+        setModel(result.models[0].id);
+      }
+    } catch (loadError) {
+      setFormError(getErrorMessage(loadError));
+    } finally {
+      setLoadingModels(false);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -3535,12 +3697,7 @@ function ProviderForm({
     let parsedHeaders: Record<string, string> | undefined;
     if (customHeaders.trim()) {
       try {
-        const parsed: unknown = JSON.parse(customHeaders);
-        if (!isStringRecord(parsed)) {
-          setFormError('Custom headers must be a JSON object with string values.');
-          return;
-        }
-        parsedHeaders = parsed;
+        parsedHeaders = readCustomHeaders();
       } catch {
         setFormError('Enter custom headers as valid JSON.');
         return;
@@ -3593,17 +3750,39 @@ function ProviderForm({
             placeholder="My provider"
           />
         </label>
-        <label className="settings-field">
-          Model identifier
-          <input
-            required
-            maxLength={160}
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            placeholder="e.g. gemini-2.5-flash"
-          />
-        </label>
+        <div className="settings-field">
+          <label htmlFor="provider-model-id">Model identifier</label>
+          <span className="model-field-control">
+            <input
+              id="provider-model-id"
+              required
+              maxLength={200}
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="e.g. gemini-2.5-flash"
+              list="provider-model-options"
+            />
+            <button
+              type="button"
+              className="provider-action"
+              onClick={() => void loadModels()}
+              disabled={loadingModels || saving}
+            >
+              {loadingModels ? 'Loading…' : 'Load models'}
+            </button>
+          </span>
+          {models.length > 0 && (
+            <span className="model-field-hint">
+              {models.length} model{models.length === 1 ? '' : 's'} loaded from the provider.
+            </span>
+          )}
+        </div>
       </div>
+      <datalist id="provider-model-options">
+        {models.map((option) => (
+          <option key={option.id} value={option.id} label={formatProviderModelLabel(option)} />
+        ))}
+      </datalist>
       {kind === 'custom' && (
         <>
           <label className="settings-field">
@@ -3675,6 +3854,13 @@ function ProviderForm({
       </div>
     </form>
   );
+}
+
+function formatProviderModelLabel(model: ProviderModel): string {
+  const name = model.name ?? model.id;
+  return model.contextWindow
+    ? `${name} · ${Math.round(model.contextWindow / 1000)}k context`
+    : name;
 }
 
 const rootElement = document.getElementById('app');

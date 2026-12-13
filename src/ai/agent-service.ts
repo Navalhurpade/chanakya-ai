@@ -3,6 +3,7 @@ import {
   areUserQuestionAnswersValid,
   type AgentEvent,
   type SendMessageInput,
+  type ToolPermissionMode,
   type UserQuestion,
   type UserQuestionAnswer,
 } from '../shared/chat-contracts';
@@ -26,6 +27,10 @@ export type AgentService = {
     requestId: string,
     answers: UserQuestionAnswer[],
   ): boolean;
+  setToolPermissionMode(
+    conversationId: string,
+    mode: ToolPermissionMode,
+  ): boolean;
   subscribe(listener: (event: AgentEvent) => void): () => void;
   publishToolGroupActivity(activity: {
     groupId: string;
@@ -39,6 +44,7 @@ export type AgentService = {
 type ActiveRun = {
   controller: AbortController;
   input: SendMessageInput;
+  permissionMode: ToolPermissionMode;
 };
 
 type ProviderLoader = (providerId: string) => Promise<StoredProvider>;
@@ -201,14 +207,20 @@ export function createAgentService(
     try {
       publish({ type: 'message-started', ...eventBase });
       const provider = await loadProvider(input.providerId);
+      const activeProvider: StoredProvider = input.model
+        ? { ...provider, model: input.model }
+        : provider;
       const availableSkills =
         input.mode === 'agent'
           ? ((await toolRuntime.getAvailableSkills?.()) ?? [])
           : [];
-      await generate(input.messages, provider, {
+      await generate(input.messages, activeProvider, {
         mode: input.mode,
         internetEnabled: input.internetEnabled,
-        toolPermissionMode: input.toolPermissionMode,
+        getToolPermissionMode: () => run.permissionMode,
+        conversationAttachments: input.messages.flatMap(
+          (message) => message.attachments ?? [],
+        ),
         signal: controller.signal,
         runId: input.runId,
         conversationId: input.conversationId,
@@ -265,7 +277,11 @@ export function createAgentService(
         throw new Error('A generation is already running.');
       }
 
-      const run = { controller: new AbortController(), input };
+      const run = {
+        controller: new AbortController(),
+        input,
+        permissionMode: input.toolPermissionMode,
+      };
       activeRuns.set(input.runId, run);
       void executeRun(run);
     },
@@ -290,6 +306,26 @@ export function createAgentService(
       if (!areUserQuestionAnswersValid(question.questions, answers))
         return false;
       question.resolve(answers);
+      return true;
+    },
+
+    setToolPermissionMode(conversationId, mode) {
+      const run = Array.from(activeRuns.values()).find(
+        (candidate) => candidate.input.conversationId === conversationId,
+      );
+      if (!run) return false;
+
+      // The running graph reads this getter for every tool execution, so the
+      // change applies to the current run instead of the next message.
+      run.permissionMode = mode;
+
+      if (mode === 'allow-conversation' || mode === 'read-only') {
+        const decision = mode === 'read-only' ? 'denied' : 'approved';
+        for (const approval of pendingApprovals.values()) {
+          if (approval.runId !== run.input.runId) continue;
+          approval.resolve(decision);
+        }
+      }
       return true;
     },
 

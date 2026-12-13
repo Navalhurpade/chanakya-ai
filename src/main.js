@@ -19,6 +19,10 @@ import { SkillStore } from './main/skill-store';
 import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
 import { GoogleAuthService } from './main/google-auth-service';
 import { registerGoogleAuthIpc } from './main/google-auth-ipc';
+import { GmailSender } from './main/gmail-sender';
+import { DriveAttachmentStore } from './main/drive-attachment-store';
+import { approveOnceElicitation } from './main/google-workspace-transport';
+import { registerEmailIpc } from './main/email-ipc';
 import { GoogleWorkspacePlugin } from './main/google-workspace-plugin';
 import {
   loadSearchProviderForTool,
@@ -201,6 +205,7 @@ app.whenReady().then(async () => {
         googleAuthService.getWorkspaceAccessToken(service),
       refreshAccessToken: (service) =>
         googleAuthService.refreshWorkspaceAccessToken(service),
+      requestElicitation: async (request) => approveOnceElicitation(request),
     },
   );
   await mcpClientManager.initialize();
@@ -240,6 +245,14 @@ app.whenReady().then(async () => {
       : path.join(app.getAppPath(), 'skills'),
     app.getPath('userData'),
   );
+  const driveAttachmentStore = new DriveAttachmentStore(
+    path.join(app.getPath('temp'), 'chanakya-email-attachments'),
+  );
+  const gmailSender = new GmailSender({
+    getAccessToken: () => googleAuthService.getWorkspaceAccessToken('gmail'),
+    onUnauthorized: () => googleAuthService.refreshWorkspaceAccessToken('gmail'),
+    loadDriveAttachment: (id) => driveAttachmentStore.load(id),
+  });
   const agent = createAgentService(
     loadProviderForChat,
     createDesktopToolRuntime(
@@ -253,6 +266,8 @@ app.whenReady().then(async () => {
       (activity) => {
         agent.publishToolGroupActivity(activity);
       },
+      gmailSender,
+      driveAttachmentStore,
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
@@ -270,6 +285,7 @@ app.whenReady().then(async () => {
   });
   registerAttachmentIpc(isTrustedRendererSender);
   registerChatIpc(agent, isTrustedRendererSender);
+  registerEmailIpc(gmailSender, isTrustedRendererSender);
   registerTerminalIpc(terminalRuntime, isTrustedRendererSender);
   let shuttingDown = false;
   app.on('before-quit', (event) => {

@@ -297,6 +297,18 @@ function matchesKeyword(message: string, keyword: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${escaped}[a-z0-9]*`).test(message);
 }
 
+export interface SelectedGroup {
+  groupId: string;
+  keywords: string[];
+  displayName: string;
+  pluginName: string;
+}
+
+export interface SelectionResult {
+  groups: string[];
+  details: SelectedGroup[];
+}
+
 export class ToolGroupSelector {
   private availableGroups: Map<string, ToolGroup> = new Map();
 
@@ -309,24 +321,36 @@ export class ToolGroupSelector {
     conversationId: string,
     previouslyLoaded: Set<string>,
     availableGroupIds?: ReadonlySet<string>,
-  ): string[] {
+  ): SelectionResult {
     const message = userMessage.toLowerCase();
     const selected = new Set<string>();
+    const details: SelectedGroup[] = [];
 
     for (const rule of INTENT_RULES) {
       if (!this.availableGroups.has(rule.groupId)) continue;
       if (availableGroupIds && !availableGroupIds.has(rule.groupId)) continue;
       if (previouslyLoaded.has(rule.groupId)) continue;
 
-      const matches = rule.keywords.some((keyword) =>
+      const matchedKeywords = rule.keywords.filter((keyword) =>
         matchesKeyword(message, keyword),
       );
-      if (matches) {
+
+      if (matchedKeywords.length > 0) {
         selected.add(rule.groupId);
+        const group = this.availableGroups.get(rule.groupId)!;
+        details.push({
+          groupId: rule.groupId,
+          keywords: matchedKeywords,
+          displayName: group.displayName,
+          pluginName: group.pluginName,
+        });
       }
     }
 
-    return Array.from(selected);
+    return {
+      groups: Array.from(selected),
+      details,
+    };
   }
 
   validateGroupLoadRequest(

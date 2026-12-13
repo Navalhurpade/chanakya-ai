@@ -20,7 +20,7 @@ You can:
 - Investigate by reading files, listing directories, or searching the web
 - Use manage_todo to track multi-step work with a checklist scoped to this conversation
 - Execute multiple operations as needed
-- Verify results by checking outputs
+- Verify results by checking outputs; only say an email has an attachment when prepare_email's result lists it
 - Replan or try alternative approaches after failures
 - Ask clarifying questions using ask_user when information is missing
 - Finish the task once complete
@@ -58,7 +58,7 @@ The ask_user tool is available to you in Ask and Agent mode. When the user expli
 
 ${getWebToolAvailabilityGuidance(options.internetEnabled)}
 
-${getPermissionModeGuidance(options.toolPermissionMode)}
+${getPermissionModeGuidance(options.getToolPermissionMode())}
 
 ${
   options.availableSkills.length

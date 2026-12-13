@@ -69,6 +69,15 @@ import {
 } from './mcp-install.tool';
 import type { ToolGroupMetadata } from '../../shared/tools-contracts';
 import { BUILTIN_TOOL_GROUP_IDS } from './tool-group-selector';
+import type { AttachedFile } from '../../shared/attachment-contracts';
+import {
+  messageRequestsAttachment,
+  prepareEmailInputSchema,
+  prepareEmailOutputSchema,
+  resolveEmailAttachments,
+  type EmailDriveAttachment,
+  type EmailProcessedAttachment,
+} from '../../shared/email-contracts';
 
 type ToolScope = 'chat';
 export type ToolNode = (typeof NODES)[keyof typeof NODES];
@@ -81,7 +90,9 @@ type ToolRegistryContext = {
   requestApproval: ToolApprovalRequester;
   requestUserQuestions: UserQuestionRequester;
   internetEnabled: boolean;
-  toolPermissionMode: ToolPermissionMode;
+  getToolPermissionMode: () => ToolPermissionMode;
+  conversationAttachments?: AttachedFile[];
+  latestUserMessage?: string;
 };
 
 type ToolDefinition = {
@@ -241,6 +252,129 @@ const toolsRegistry: Record<string, ToolDefinition> = {
           contentType,
           bytes: Buffer.byteLength(content, 'utf8'),
         }),
+      }),
+  },
+  prepare_email: {
+    scopes: ['chat'],
+    nodes: [NODES.executor],
+    create: (context: ToolRegistryContext) =>
+      tool({
+        description:
+          'Prepare an email for the user in chat instead of using Gmail draft tools. Default send_now=false shows an editable draft; set send_now=true only when the user explicitly asks to send this specific email now. Attachments: files uploaded in this chat go in attachment_names; Google Drive files go in drive_attachments as [{"file_id": "<ID from Drive search>"}]. Chanakya downloads the Drive file itself; never fetch or send its bytes, and never put Drive names or IDs in attachment_names. The result lists the attachments actually added; a draft is not a sent email.',
+        inputSchema: prepareEmailInputSchema,
+        outputSchema: prepareEmailOutputSchema,
+        execute: async (rawInput, options) => {
+          // The model-facing schema supplies defaults, but tool arguments are
+          // not always normalised before execute runs.
+          const input = prepareEmailInputSchema.parse(rawInput);
+          if (
+            input.attachment_names.length + input.drive_attachments.length ===
+              0 &&
+            messageRequestsAttachment(context.latestUserMessage)
+          ) {
+            throw new Error(
+              'The user asked for an email attachment, but this prepare_email call supplied none. ' +
+                'If the file is in Google Drive, call prepare_email again with drive_attachments: [{"file_id": "<Drive file ID from the search result>"}]. ' +
+                'Otherwise attach the file in chat first, or ask the user to confirm they want the email without an attachment.',
+            );
+          }
+          const attachments = resolveEmailAttachments(
+            input.attachment_names,
+            context.conversationAttachments ?? [],
+          );
+          if (input.send_now) {
+            if (context.getToolPermissionMode() === 'read-only') {
+              throw new Error(
+                'Sending email is unavailable in read-only mode. Create a draft instead.',
+              );
+            }
+            if (!context.runtime.sendEmail) {
+              throw new Error('Gmail sending is unavailable.');
+            }
+          }
+          const driveAttachments: EmailDriveAttachment[] = [];
+          if (input.drive_attachments.length > 0) {
+            if (!context.runtime.downloadDriveAttachment) {
+              throw new Error('Google Drive attachments are unavailable.');
+            }
+            for (const attachment of input.drive_attachments) {
+              const file_id =
+                typeof attachment === 'string'
+                  ? attachment
+                  : attachment.file_id;
+              try {
+                driveAttachments.push(
+                  await context.runtime.downloadDriveAttachment(file_id, {
+                    signal: options.abortSignal ?? context.signal,
+                    runId: context.runId,
+                    conversationId: context.conversationId,
+                  }),
+                );
+              } catch (error) {
+                const reason =
+                  error instanceof Error ? error.message : String(error);
+                throw new Error(
+                  `Could not attach Google Drive file "${file_id}": ${reason}`,
+                );
+              }
+            }
+          }
+          const processedAttachments: EmailProcessedAttachment[] = [
+            ...attachments.map(({ name }) => ({
+              name,
+              source: 'chat' as const,
+              status: 'added' as const,
+            })),
+            ...driveAttachments.map((attachment) => ({
+              name: attachment.name,
+              source: 'drive' as const,
+              status: 'added' as const,
+              file_id: attachment.fileId,
+              size_bytes: attachment.sizeBytes,
+            })),
+          ];
+          const attachmentResult = {
+            attachments: processedAttachments,
+            attachment_count: processedAttachments.length,
+          };
+          if (!input.send_now) {
+            return prepareEmailOutputSchema.parse({
+              status: 'draft',
+              drive_attachments: driveAttachments,
+              ...attachmentResult,
+              message: formatAttachmentMessage('draft', processedAttachments),
+            });
+          }
+          const sendEmail = context.runtime.sendEmail;
+          if (!sendEmail) {
+            throw new Error('Gmail sending is unavailable.');
+          }
+          const result = await sendEmail(
+            {
+              to: input.to,
+              cc: input.cc,
+              subject: input.subject,
+              body: input.body,
+              attachments,
+              driveAttachmentIds: driveAttachments.map(
+                (attachment) => attachment.id,
+              ),
+            },
+            {
+              signal: options.abortSignal ?? context.signal,
+              runId: context.runId,
+              conversationId: context.conversationId,
+            },
+          );
+          return prepareEmailOutputSchema.parse({
+            status: 'sent',
+            message_id: result.messageId,
+            sent_at: result.sentAt,
+            drive_attachments: driveAttachments,
+            ...attachmentResult,
+            message: formatAttachmentMessage('sent', processedAttachments),
+          });
+        },
       }),
   },
   memory_search: {
@@ -494,10 +628,11 @@ async function enforceActionPermission(
   context: ToolRegistryContext,
 ) {
   const signal = options.abortSignal ?? context.signal;
-  if (context.toolPermissionMode === 'read-only') {
+  const permissionMode = context.getToolPermissionMode();
+  if (permissionMode === 'read-only') {
     throw new Error(`${name} is unavailable in read-only mode.`);
   }
-  if (context.toolPermissionMode === 'ask') {
+  if (permissionMode === 'ask') {
     const decision = await context.requestApproval(
       {
         approvalId: options.toolCallId,
@@ -521,6 +656,17 @@ async function enforceActionPermission(
       );
     }
   }
+}
+
+function formatAttachmentMessage(
+  action: 'draft' | 'sent',
+  attachments: EmailProcessedAttachment[],
+): string {
+  const prefix = action === 'draft' ? 'Draft created (not sent)' : 'Email sent';
+  if (attachments.length === 0) return `${prefix} with no attachments.`;
+  const names = attachments.map(({ name }) => name).join(', ');
+  const count = `${attachments.length} attachment${attachments.length === 1 ? '' : 's'}`;
+  return `${prefix} with ${count} added: ${names}.`;
 }
 
 function createRuntimeTool<TInput extends z.ZodType, TOutput extends z.ZodType>(
@@ -565,6 +711,7 @@ export function getToolsForNode(
   loadedGroupIds?: Set<string>,
   includeInactiveGroups = false,
 ): ToolSet {
+  const permissionMode = context.getToolPermissionMode();
   const tools: ToolSet = Object.fromEntries(
     Object.entries(toolsRegistry)
       .filter(
@@ -573,7 +720,7 @@ export function getToolsForNode(
           definition.nodes.some((registeredNode) => registeredNode === node) &&
           // Ask mode is strictly read-only.
           (node !== NODES.ask || definition.permission !== 'action') &&
-          (context.toolPermissionMode !== 'read-only' ||
+          (permissionMode !== 'read-only' ||
             !('permission' in definition) ||
             definition.permission !== 'action') &&
           (context.internetEnabled ||
@@ -588,7 +735,7 @@ export function getToolsForNode(
 
   if (
     node === NODES.executor &&
-    context.toolPermissionMode !== 'read-only' &&
+    permissionMode !== 'read-only' &&
     context.runtime.getAvailableMcpTools
   ) {
     const allMcpTools = context.runtime.getAvailableMcpTools();
@@ -664,10 +811,11 @@ function createMcpRuntimeTool(
     inputSchema,
     execute: async (input, options) => {
       const signal = options.abortSignal ?? context.signal;
-      if (context.toolPermissionMode === 'read-only') {
+      const permissionMode = context.getToolPermissionMode();
+      if (permissionMode === 'read-only') {
         throw new Error(`${permissionName} is unavailable in read-only mode.`);
       }
-      if (context.toolPermissionMode === 'ask') {
+      if (permissionMode === 'ask') {
         const decision = await context.requestApproval(
           {
             approvalId: options.toolCallId,

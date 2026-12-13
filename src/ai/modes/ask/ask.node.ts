@@ -30,7 +30,7 @@ ${WEB_TOOL_SELECTION_GUIDANCE}
 
 ${getWebToolAvailabilityGuidance(options.internetEnabled)}
 
-${getPermissionModeGuidance(options.toolPermissionMode)}`;
+${getPermissionModeGuidance(options.getToolPermissionMode())}`;
 
 export async function runAsk(
   messages: ChatPromptMessage[],

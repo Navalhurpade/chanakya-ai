@@ -4,7 +4,9 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   ipcChannels,
+  listProviderModelsInputSchema,
   providerIdInputSchema,
+  providerModelsResultSchema,
   providerSettingsSchema,
   saveProviderInputSchema,
   selectProviderInputSchema,
@@ -12,6 +14,7 @@ import {
   storedProviderSettingsSchema,
   type ProviderSettings,
 } from '../shared/provider-contracts';
+import { fetchProviderModels } from './provider-models';
 import { validateHttpEndpoint } from './url-validation';
 
 const storageFile = () => path.join(app.getPath('userData'), 'providers.dat');
@@ -160,6 +163,24 @@ function queueSettingsUpdate(
   return operation;
 }
 
+async function refreshStoredProviderModels(providerId: string) {
+  const current = await loadStoredSettings();
+  const provider = current.providers.find((item) => item.id === providerId);
+  if (!provider) return;
+  try {
+    const models = await fetchProviderModels(provider);
+    await queueSettingsUpdate((settings) => ({
+      ...settings,
+      providers: settings.providers.map((item) =>
+        item.id === providerId ? { ...item, models } : item,
+      ),
+    }));
+  } catch {
+    // Model discovery is best effort while saving: a provider that cannot list
+    // models should still save and remain usable with its configured model.
+  }
+}
+
 export function registerProviderIpc(
   isTrustedSender: (senderId: number) => boolean,
 ) {
@@ -171,7 +192,9 @@ export function registerProviderIpc(
   ipcMain.handle(ipcChannels.saveProvider, async (event, rawInput: unknown) => {
     assertTrustedSender(event, isTrustedSender);
     const input = saveProviderInputSchema.parse(rawInput);
-    return queueSettingsUpdate((current) => {
+    let savedProviderId: string | undefined;
+    let shouldRefreshModels = false;
+    const settings = await queueSettingsUpdate((current) => {
       const existing = input.id
         ? current.providers.find((provider) => provider.id === input.id)
         : undefined;
@@ -208,7 +231,15 @@ export function registerProviderIpc(
         enabled: input.enabled,
         allowPrivateNetwork: input.allowPrivateNetwork,
         customHeaders,
+        models: existing?.models ?? [],
       };
+      savedProviderId = provider.id;
+      shouldRefreshModels =
+        !existing ||
+        Boolean(input.apiKey?.trim()) ||
+        existing.kind !== input.kind ||
+        existing.baseUrl !== baseUrl ||
+        existing.models.length === 0;
       const providers = existing
         ? current.providers.map((item) =>
             item.id === existing.id ? provider : item,
@@ -223,6 +254,14 @@ export function registerProviderIpc(
           : (providers.find((item) => item.enabled)?.id ?? null);
       return { providers, selectedProviderId };
     });
+
+    if (!savedProviderId) return settings;
+    if (shouldRefreshModels) {
+      await refreshStoredProviderModels(savedProviderId);
+    }
+    return shouldRefreshModels
+      ? toPublicSettings(await loadStoredSettings())
+      : settings;
   });
 
   ipcMain.handle(
@@ -288,6 +327,58 @@ export function registerProviderIpc(
         }
         return { ...current, selectedProviderId: providerId };
       });
+    },
+  );
+
+  ipcMain.handle(
+    ipcChannels.listModels,
+    async (event, rawInput: unknown) => {
+      assertTrustedSender(event, isTrustedSender);
+      const input = listProviderModelsInputSchema.parse(rawInput);
+      const current = input.providerId ? await loadStoredSettings() : undefined;
+      const existing = input.providerId
+        ? current?.providers.find((provider) => provider.id === input.providerId)
+        : undefined;
+      if (input.providerId && !existing) {
+        throw new Error('That provider configuration no longer exists.');
+      }
+
+      const sameKind = existing?.kind === input.kind;
+      const apiKey =
+        input.apiKey?.trim() || (sameKind ? existing?.apiKey : '') || '';
+      if (input.kind !== 'custom' && !apiKey) {
+        throw new Error('An API key is required to load models.');
+      }
+      const baseUrl =
+        input.kind === 'custom'
+          ? validateHttpEndpoint(
+              input.baseUrl ?? (sameKind ? existing?.baseUrl : undefined),
+              input.allowPrivateNetwork,
+              'custom provider',
+            )
+          : undefined;
+      const customHeaders = input.customHeaders
+        ? validateCustomHeaders(input.customHeaders)
+        : (sameKind ? existing?.customHeaders : undefined) ?? {};
+
+      const models = await fetchProviderModels({
+        kind: input.kind,
+        name: existing?.name ?? input.kind,
+        ...(baseUrl ? { baseUrl } : {}),
+        apiKey,
+        customHeaders,
+      });
+
+      if (existing) {
+        await queueSettingsUpdate((settings) => ({
+          ...settings,
+          providers: settings.providers.map((provider) =>
+            provider.id === existing.id ? { ...provider, models } : provider,
+          ),
+        }));
+      }
+
+      return providerModelsResultSchema.parse({ models });
     },
   );
 }

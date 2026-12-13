@@ -38,6 +38,8 @@ import type { McpMarketplaceInstaller } from './mcp-installer';
 import type { McpServerLookupService } from './mcp-lookup';
 import { createToolGroupSelector } from '../ai/tools/tool-group-selector';
 import { getMcpToolGroupId } from '../ai/tools';
+import type { GmailSender } from './gmail-sender';
+import type { DriveAttachmentStore } from './drive-attachment-store';
 
 type SearchProviderLoader = () => Promise<StoredSearchProvider>;
 type TodoItem = {
@@ -67,6 +69,8 @@ export function createDesktopToolRuntime(
   mcpLookup?: McpServerLookupService,
   mcpInstaller?: McpMarketplaceInstaller,
   onToolGroupActivity?: ToolGroupActivityEmitter,
+  gmailSender?: GmailSender,
+  driveAttachmentStore?: DriveAttachmentStore,
 ): ToolRuntime {
   const todoLists = new Map<string, ConversationTodoList>();
   const toolGroupStates = new Map<string, ToolGroupState>();
@@ -97,6 +101,25 @@ export function createDesktopToolRuntime(
         throw new Error('MCP tool execution is unavailable.');
       }
       return mcpClientManager.executeTool(toolId, input, context);
+    },
+    async sendEmail(input, context) {
+      if (!gmailSender) throw new Error('Gmail sending is unavailable.');
+      return gmailSender.send(input, context.signal);
+    },
+    async downloadDriveAttachment(fileId, context) {
+      if (!mcpClientManager || !driveAttachmentStore) {
+        throw new Error('Google Drive attachments are unavailable.');
+      }
+      const file = await mcpClientManager.downloadDriveFile(
+        fileId,
+        context.signal,
+      );
+      return driveAttachmentStore.save({
+        fileId: file.fileId,
+        name: file.title,
+        mimeType: file.mimeType,
+        contentBase64: file.content,
+      });
     },
     async findMcpServer(query) {
       if (!mcpLookup) {

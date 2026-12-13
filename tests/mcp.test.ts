@@ -324,14 +324,14 @@ test('MCP tools are Agent-only and use the existing approval gate', async () => 
     },
     requestUserQuestions: async () => [],
     internetEnabled: true,
-    toolPermissionMode: 'ask',
+    getToolPermissionMode: () => 'ask',
   };
 
   const askTools = getToolsForNode('chat', NODES.ask, context);
   const agentTools = getToolsForNode('chat', NODES.executor, context);
   const readOnlyTools = getToolsForNode('chat', NODES.executor, {
     ...context,
-    toolPermissionMode: 'read-only',
+    getToolPermissionMode: () => 'read-only',
   });
   assert.equal(askTools[tool.id], undefined);
   assert.ok(agentTools[tool.id]);

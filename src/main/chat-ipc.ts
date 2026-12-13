@@ -7,6 +7,7 @@ import {
   cancelledChatRunSchema,
   chatChannels,
   sendMessageInputSchema,
+  setToolPermissionModeInputSchema,
   toolApprovalDecisionSchema,
   userQuestionAnswerInputSchema,
 } from '../shared/chat-contracts';
@@ -110,6 +111,15 @@ export function registerChatIpc(
         input.requestId,
         input.answers,
       );
+    },
+  );
+
+  ipcMain.handle(
+    chatChannels.setToolPermissionMode,
+    async (event, rawInput: unknown) => {
+      assertTrustedChatSender(event, isTrustedSender);
+      const input = setToolPermissionModeInputSchema.parse(rawInput);
+      return agent.setToolPermissionMode(input.conversationId, input.mode);
     },
   );
 }

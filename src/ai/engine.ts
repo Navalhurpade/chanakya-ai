@@ -1,9 +1,4 @@
-import {
-  registerTelemetry,
-  stepCountIs,
-  streamText,
-  type ModelMessage,
-} from 'ai';
+import { registerTelemetry, stepCountIs, streamText, type ModelMessage } from 'ai';
 import {
   NODES,
   type AgentStage,
@@ -15,6 +10,7 @@ import {
   type ToolActivity,
 } from '../shared/chat-contracts';
 import type { StoredProvider } from '../shared/provider-contracts';
+import type { AttachedFile } from '../shared/attachment-contracts';
 import { getLanguageModel } from '../model-manager';
 import type {
   AvailableSkill,
@@ -39,6 +35,7 @@ import {
   buildToolGroupCatalogue,
   createToolGroupSelector,
   PRELOADED_TOOL_GROUP_IDS,
+  type SelectedGroup,
 } from './tools/tool-group-selector';
 import { LangSmithTelemetry } from 'langsmith/experimental/vercel';
 
@@ -52,7 +49,7 @@ registerTelemetry(
 export type GenerateResponseOptions = {
   mode: ChatMode;
   internetEnabled: boolean;
-  toolPermissionMode: ToolPermissionMode;
+  getToolPermissionMode: () => ToolPermissionMode;
   signal: AbortSignal;
   runId: string;
   conversationId: string;
@@ -64,17 +61,12 @@ export type GenerateResponseOptions = {
   onAgentStepCompleted: () => void;
   availableSkills: AvailableSkill[];
   toolRuntime: ToolRuntime;
-  requestToolApproval: (
-    request: ToolApprovalRequest,
-    context: ToolExecutionContext,
-  ) => Promise<ToolApprovalDecision>;
+  requestToolApproval: (request: ToolApprovalRequest, context: ToolExecutionContext) => Promise<ToolApprovalDecision>;
   requestUserQuestions: UserQuestionRequester;
+  conversationAttachments?: AttachedFile[];
 };
 
-function ensureGooglePromptEndsWithUser(
-  messages: ModelMessage[],
-  _node: ToolNode,
-): ModelMessage[] {
+function ensureGooglePromptEndsWithUser(messages: ModelMessage[], _node: ToolNode): ModelMessage[] {
   if (messages.at(-1)?.role !== 'assistant') return messages;
 
   const continuation = 'Continue with the requested task.';
@@ -99,47 +91,46 @@ export async function generateModelResponse(
   systemPrompt: string,
 ) {
   const toolGroupSelector = createToolGroupSelector();
-  const latestUserMessage =
-    [...messages].reverse().find((message) => message.role === 'user')
-      ?.content ?? '';
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
 
   const recentUserContext = messages
     .filter((message) => message.role === 'user')
     .slice(-3)
-    .map((message) =>
-      typeof message.content === 'string' ? message.content : '',
-    )
+    .map((message) => (typeof message.content === 'string' ? message.content : ''))
     .join('\n');
-  const dynamicToolActivation =
-    node === NODES.executor && options.mode === 'agent';
+  const dynamicToolActivation = node === NODES.executor && options.mode === 'agent';
   let loadedGroupIds: Set<string> | undefined;
   if (dynamicToolActivation) {
-    const availableGroupIds = new Set(
-      options.toolRuntime.getAvailableToolGroups().map((group) => group.id),
-    );
+    const availableGroupIds = new Set(options.toolRuntime.getAvailableToolGroups().map((group) => group.id));
 
     // Group activation is scoped to this agent run. The keyword selector is
     // only a first-pass optimization; the agent can activate any other
     // available group with load_tool_groups.
-    options.toolRuntime.beginToolGroupRun(
-      options.conversationId,
-      PRELOADED_TOOL_GROUP_IDS,
-    );
-    const currentState = options.toolRuntime.getToolGroupState(
-      options.conversationId,
-    );
-    const selectedGroups = toolGroupSelector.selectGroupsForRequest(
+    options.toolRuntime.beginToolGroupRun(options.conversationId, PRELOADED_TOOL_GROUP_IDS);
+    const currentState = options.toolRuntime.getToolGroupState(options.conversationId);
+    const selectionResult = toolGroupSelector.selectGroupsForRequest(
       recentUserContext,
       options.conversationId,
       currentState.loadedGroups,
       availableGroupIds,
     );
 
-    if (selectedGroups.length > 0) {
-      await options.toolRuntime.loadToolGroups(
-        selectedGroups,
-        options.conversationId,
-      );
+    // Log pre-activated tool groups, the message keywords that triggered them,
+    // and the model/provider that is about to run.
+    logToolGroupActivation({
+      conversationId: options.conversationId,
+      runId: options.runId,
+      mode: 'pre-activation',
+      model: provider.model,
+      provider: provider.kind,
+      triggeredGroups: selectionResult.details,
+      selectedGroupIds: selectionResult.groups,
+      userMessagePreview: recentUserContext.slice(0, 200),
+      previouslyLoaded: Array.from(currentState.loadedGroups),
+    });
+
+    if (selectionResult.groups.length > 0) {
+      await options.toolRuntime.loadToolGroups(selectionResult.groups, options.conversationId);
     }
 
     loadedGroupIds = currentState.loadedGroups;
@@ -150,10 +141,7 @@ export async function generateModelResponse(
   // the existing approval checks in the tool registry.
   const resolveToolIntegration = (
     toolName: string,
-  ): Pick<
-    ToolActivity,
-    'groupId' | 'pluginName' | 'displayName' | 'iconUrl'
-  > => {
+  ): Pick<ToolActivity, 'groupId' | 'pluginName' | 'displayName' | 'iconUrl'> => {
     const groupFor = (groupId: string | undefined) => {
       if (!groupId) return undefined;
       return toolGroupSelector.getGroupById(groupId);
@@ -174,18 +162,14 @@ export async function generateModelResponse(
       };
     }
 
-    const record = options.toolRuntime
-      .getAvailableMcpTools?.()
-      .find((mcpTool) => mcpTool.id === toolName);
+    const record = options.toolRuntime.getAvailableMcpTools?.().find((mcpTool) => mcpTool.id === toolName);
     if (!record) return {};
     const mcpGroupId = getMcpToolGroupId(record);
     const mcpGroup = groupFor(mcpGroupId);
     if (!mcpGroupId) return {};
     return {
       groupId: mcpGroupId,
-      ...(mcpGroup
-        ? { pluginName: mcpGroup.pluginName, displayName: mcpGroup.displayName }
-        : {}),
+      ...(mcpGroup ? { pluginName: mcpGroup.pluginName, displayName: mcpGroup.displayName } : {}),
       ...(mcpGroup?.iconUrl ? { iconUrl: mcpGroup.iconUrl } : {}),
     };
   };
@@ -201,7 +185,10 @@ export async function generateModelResponse(
       requestApproval: options.requestToolApproval,
       requestUserQuestions: options.requestUserQuestions,
       internetEnabled: options.internetEnabled,
-      toolPermissionMode: options.toolPermissionMode,
+      getToolPermissionMode: options.getToolPermissionMode,
+      conversationAttachments: options.conversationAttachments,
+      latestUserMessage:
+        typeof latestUserMessage === 'string' ? latestUserMessage : '',
     },
     loadedGroupIds,
     dynamicToolActivation,
@@ -209,32 +196,24 @@ export async function generateModelResponse(
 
   const toolNames = Object.keys(tools);
   const mcpTools =
-    node === NODES.executor && options.toolPermissionMode !== 'read-only'
+    node === NODES.executor && options.getToolPermissionMode() !== 'read-only'
       ? (options.toolRuntime.getAvailableMcpTools?.() ?? [])
       : [];
-  const getActiveTools = (loadedGroups: ReadonlySet<string>) =>
-    getActiveToolNames(toolNames, mcpTools, loadedGroups);
+  const getActiveTools = (loadedGroups: ReadonlySet<string>) => getActiveToolNames(toolNames, mcpTools, loadedGroups);
 
   const availableToolGroups = dynamicToolActivation
     ? options.toolRuntime
         .getAvailableToolGroups()
         .filter(
           (group) =>
-            toolNames.some(
-              (toolName) => getNativeToolGroupId(toolName) === group.id,
-            ) ||
+            toolNames.some((toolName) => getNativeToolGroupId(toolName) === group.id) ||
             mcpTools.some((mcpTool) => getMcpToolGroupId(mcpTool) === group.id),
         )
     : [];
   const toolGroupCatalogue =
-    dynamicToolActivation && availableToolGroups.length > 0
-      ? buildToolGroupCatalogue(availableToolGroups)
-      : '';
+    dynamicToolActivation && availableToolGroups.length > 0 ? buildToolGroupCatalogue(availableToolGroups) : '';
 
-  const promptMessages =
-    provider.kind === 'google'
-      ? ensureGooglePromptEndsWithUser(messages, node)
-      : messages;
+  const promptMessages = provider.kind === 'google' ? ensureGooglePromptEndsWithUser(messages, node) : messages;
   const conversationContext = options.toolRuntime.getConversationContext?.(
     options.conversationId,
     typeof latestUserMessage === 'string' ? latestUserMessage : '',
@@ -242,9 +221,7 @@ export async function generateModelResponse(
 
   const result = streamText({
     model: getLanguageModel(provider),
-    system: [systemPrompt, toolGroupCatalogue, conversationContext]
-      .filter(Boolean)
-      .join('\n\n'),
+    system: [systemPrompt, toolGroupCatalogue, conversationContext].filter(Boolean).join('\n\n'),
     messages: promptMessages,
     abortSignal: options.signal,
     tools,
@@ -257,10 +234,7 @@ export async function generateModelResponse(
           // translate the current loaded-group state into the active tool list;
           // group selection happens before the run or through load_tool_groups.
           prepareStep: () => ({
-            activeTools: getActiveTools(
-              options.toolRuntime.getToolGroupState(options.conversationId)
-                .loadedGroups,
-            ),
+            activeTools: getActiveTools(options.toolRuntime.getToolGroupState(options.conversationId).loadedGroups),
           }),
         }
       : {}),
@@ -307,12 +281,7 @@ export async function generateModelResponse(
     });
   };
   const appendReasoning = (providerId: string, text: string) => {
-    if (
-      !activeReasoning ||
-      activeReasoning.providerId !== providerId ||
-      activeReasoning.truncated
-    )
-      return;
+    if (!activeReasoning || activeReasoning.providerId !== providerId || activeReasoning.truncated) return;
 
     const truncationNotice = '\n[Reasoning text truncated.]';
     const updatedText = activeReasoning.text + text;
@@ -321,19 +290,13 @@ export async function generateModelResponse(
       return;
     }
 
-    activeReasoning.text =
-      updatedText.slice(0, reasoningTextLimit - truncationNotice.length) +
-      truncationNotice;
+    activeReasoning.text = updatedText.slice(0, reasoningTextLimit - truncationNotice.length) + truncationNotice;
     activeReasoning.truncated = true;
   };
 
   try {
     for await (const part of result.fullStream) {
-      if (
-        part.type !== 'reasoning-start' &&
-        part.type !== 'reasoning-delta' &&
-        part.type !== 'reasoning-end'
-      ) {
+      if (part.type !== 'reasoning-start' && part.type !== 'reasoning-delta' && part.type !== 'reasoning-end') {
         finishReasoning();
       }
 
@@ -360,9 +323,7 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'running',
-            input: formatToolValue(
-              redactToolInputForDisplay(part.toolName, part.input),
-            ),
+            input: formatToolValue(redactToolInputForDisplay(part.toolName, part.input)),
             ...resolveToolIntegration(part.toolName),
           });
           break;
@@ -371,9 +332,7 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'complete',
-            input: formatToolValue(
-              redactToolInputForDisplay(part.toolName, part.input),
-            ),
+            input: formatToolValue(redactToolInputForDisplay(part.toolName, part.input)),
             output: formatToolValue(part.output),
             ...resolveToolIntegration(part.toolName),
           });
@@ -383,9 +342,7 @@ export async function generateModelResponse(
             toolCallId: part.toolCallId,
             toolName: part.toolName,
             status: 'error',
-            input: formatToolValue(
-              redactToolInputForDisplay(part.toolName, part.input),
-            ),
+            input: formatToolValue(redactToolInputForDisplay(part.toolName, part.input)),
             error: formatToolError(part.error),
             ...resolveToolIntegration(part.toolName),
           });
@@ -409,10 +366,7 @@ export async function generateModelResponse(
     ([name]) => name.toLowerCase() === 'x-routed-via',
   )?.[1];
   options.onModelInfo({
-    model: (bodyModel || responseMetadata.modelId || provider.model).slice(
-      0,
-      160,
-    ),
+    model: (bodyModel || responseMetadata.modelId || provider.model).slice(0, 160),
     ...(routedVia ? { routedVia: routedVia.slice(0, 256) } : {}),
   });
   return response;
@@ -427,9 +381,55 @@ function formatToolValue(value: unknown): string {
 }
 
 function formatToolError(error: unknown): string {
-  const message =
-    error instanceof Error ? error.message : formatToolValue(error);
+  const message = error instanceof Error ? error.message : formatToolValue(error);
   return message.slice(0, 2_000);
+}
+
+interface LogToolGroupActivationParams {
+  conversationId: string;
+  runId: string;
+  mode: string;
+  model: string;
+  provider: string;
+  triggeredGroups: SelectedGroup[];
+  selectedGroupIds: string[];
+  userMessagePreview: string;
+  previouslyLoaded: string[];
+}
+
+function logToolGroupActivation(params: LogToolGroupActivationParams): void {
+  const {
+    conversationId,
+    runId,
+    mode,
+    model,
+    provider,
+    triggeredGroups,
+    selectedGroupIds,
+    userMessagePreview,
+    previouslyLoaded,
+  } = params;
+
+  const logEntry = {
+    timestamp: new Date().toISOString(),
+    conversationId,
+    runId,
+    mode,
+    model,
+    provider,
+    triggeredGroups: triggeredGroups.map((group) => ({
+      groupId: group.groupId,
+      displayName: group.displayName,
+      pluginName: group.pluginName,
+      matchedKeywords: group.keywords,
+    })),
+    preActivatedGroups: selectedGroupIds,
+    alreadyLoadedGroups: previouslyLoaded,
+    userMessagePreview,
+  };
+
+  // Log to console for debugging/troubleshooting.
+  console.log('[Tool Group Pre-Activation]', JSON.stringify(logEntry, null, 2));
 }
 
 export async function generateResponse(

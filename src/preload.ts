@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { z } from 'zod';
 import {
   ipcChannels,
+  listProviderModelsInputSchema,
   providerIdInputSchema,
+  providerModelsResultSchema,
   providerSettingsSchema,
   saveProviderInputSchema,
   selectProviderInputSchema,
@@ -20,10 +22,16 @@ import {
   cancelledChatRunSchema,
   chatChannels,
   sendMessageInputSchema,
+  setToolPermissionModeInputSchema,
   toolApprovalDecisionSchema,
   userQuestionAnswerInputSchema,
 } from './shared/chat-contracts';
 import type { DesktopApi } from './shared/desktop-api';
+import {
+  emailChannels,
+  sendEmailInputSchema,
+  sendEmailResultSchema,
+} from './shared/email-contracts';
 import {
   attachmentChannels,
   pickAttachmentsResultSchema,
@@ -153,12 +161,28 @@ const api: DesktopApi = {
           userQuestionAnswerInputSchema.parse(input),
         ),
       ),
+    setToolPermissionMode: async (input) =>
+      Boolean(
+        await ipcRenderer.invoke(
+          chatChannels.setToolPermissionMode,
+          setToolPermissionModeInputSchema.parse(input),
+        ),
+      ),
     subscribe: (listener) => {
       const handler = (_event: IpcRendererEvent, rawEvent: unknown) =>
         listener(agentEventSchema.parse(rawEvent));
       ipcRenderer.on(chatChannels.event, handler);
       return () => ipcRenderer.removeListener(chatChannels.event, handler);
     },
+  },
+  email: {
+    sendDraft: async (input) =>
+      sendEmailResultSchema.parse(
+        await ipcRenderer.invoke(
+          emailChannels.sendDraft,
+          sendEmailInputSchema.parse(input),
+        ),
+      ),
   },
   providers: {
     list: async () =>
@@ -191,6 +215,13 @@ const api: DesktopApi = {
         await ipcRenderer.invoke(
           ipcChannels.selectProvider,
           selectProviderInputSchema.parse({ providerId }),
+        ),
+      ),
+    listModels: async (input) =>
+      providerModelsResultSchema.parse(
+        await ipcRenderer.invoke(
+          ipcChannels.listModels,
+          listProviderModelsInputSchema.parse(input),
         ),
       ),
   },

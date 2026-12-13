@@ -43,6 +43,17 @@ const MAX_TOOL_METADATA_BYTES = 1_000_000;
 const MAX_TOOL_INPUT_BYTES = 1_000_000;
 const MAX_TOOL_OUTPUT_BYTES = 1_000_000;
 const TOOL_OUTPUT_PREVIEW_LENGTH = 40_000;
+const DRIVE_DOWNLOAD_TIMEOUT_MS = 120_000;
+// Base64 inflates the payload by roughly a third. Reject clearly oversized
+// downloads before decoding them into memory.
+const MAX_DRIVE_DOWNLOAD_CONTENT_LENGTH = 36 * 1024 * 1024;
+
+export type DriveFileDownload = {
+  fileId: string;
+  title: string;
+  mimeType: string;
+  content: string;
+};
 
 type ToolMetadata = {
   record: McpToolRecord;
@@ -299,6 +310,16 @@ export class McpClientManager {
       if (!server.config.enabled || server.status !== 'connected') continue;
       for (const [toolName, metadata] of server.connection?.tools ?? []) {
         if (server.toolEnabled.get(toolName) === false) continue;
+        // Drive's raw download returns a whole file as base64. The model only
+        // needs the file ID; prepare_email downloads the bytes in the main
+        // process, so keep this tool out of the model's context.
+        if (
+          server.config.metadata?.source === 'google-workspace' &&
+          server.config.metadata.googleService === 'drive' &&
+          metadata.remoteName === 'download_file_content'
+        ) {
+          continue;
+        }
         tools.push({ ...metadata.record, enabled: true });
       }
     }
@@ -411,22 +432,106 @@ export class McpClientManager {
     if (!connection) {
       throw new Error('The MCP tool server is no longer connected.');
     }
+
+    try {
+      const result = CallToolResultSchema.parse(
+        await connection.client.callTool(
+          {
+            name: metadata.remoteName,
+            arguments: parsedInput as Record<string, unknown>,
+          },
+          CallToolResultSchema,
+          { signal: context.signal, timeout: REQUEST_TIMEOUT_MS },
+        ),
+      );
+      if (result.isError) {
+        const errorDetails = JSON.stringify(limitOutput(result), null, 2);
+        // Log detailed error information
+        console.error(`[MCP Tool Error] ${metadata.record.name}`, {
+          server: server.config.name || 'unidentified',
+          error: errorDetails.slice(0, 5000), // Limit to avoid flooding logs
+        });
+
+        throw new Error(
+          `MCP tool "${metadata.record.name}" reported an error: ${errorDetails.slice(0, 2000)}`,
+        );
+      }
+      return limitOutput(result);
+    } catch (error) {
+      // Provide more detailed error context
+      if (error instanceof Error && error.message.includes('MCP tool')) {
+        console.error(`[MCP Tool Error] ${metadata.record.name}`, {
+          server: server.config.name || 'unidentified',
+          input: JSON.stringify(parsedInput, null, 2).slice(0, 2000),
+          error: error.message,
+          stack: error.stack?.slice(0, 1000),
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Downloads a Drive file as base64 without the generic tool-output cap, so
+   * the main process can attach the real bytes to an email. The bytes never
+   * pass through the model or the renderer.
+   */
+  async downloadDriveFile(
+    fileId: string,
+    signal?: AbortSignal,
+  ): Promise<DriveFileDownload> {
+    const driveServer = [...this.servers.values()].find(
+      (candidate) =>
+        candidate.config.metadata?.source === 'google-workspace' &&
+        candidate.config.metadata.googleService === 'drive',
+    );
+    const server =
+      driveServer?.config.enabled &&
+      driveServer.status === 'connected' &&
+      driveServer.connection
+        ? driveServer
+        : undefined;
+    const connection = server?.connection;
+    if (!server || !connection) {
+      throw new Error(
+        'Google Drive is not connected. Connect Google Drive in Settings, then try again.',
+      );
+    }
+    const metadata = [...connection.tools.values()].find(
+      ({ remoteName }) => remoteName === 'download_file_content',
+    );
+    if (
+      !metadata ||
+      server.toolEnabled.get(metadata.record.name) === false
+    ) {
+      throw new Error(
+        'Google Drive file download is unavailable. Reconnect Google Drive and enable its download_file_content tool, then try again.',
+      );
+    }
+
     const result = CallToolResultSchema.parse(
       await connection.client.callTool(
         {
-          name: metadata.remoteName,
-          arguments: parsedInput as Record<string, unknown>,
+          name: 'download_file_content',
+          arguments: { fileId, exportMimeType: 'application/pdf' },
         },
         CallToolResultSchema,
-        { signal: context.signal, timeout: REQUEST_TIMEOUT_MS },
+        { signal, timeout: DRIVE_DOWNLOAD_TIMEOUT_MS },
       ),
     );
     if (result.isError) {
       throw new Error(
-        `MCP tool "${metadata.record.name}" reported an error: ${JSON.stringify(limitOutput(result)).slice(0, 2000)}`,
+        readCallToolText(result) || 'Google Drive did not return the file.',
       );
     }
-    return limitOutput(result);
+    const download = parseDriveFileContent(result);
+    if (!download) {
+      throw new Error('Google Drive returned no file content.');
+    }
+    if (download.content.length > MAX_DRIVE_DOWNLOAD_CONTENT_LENGTH) {
+      throw new Error('The Google Drive file is too large to attach.');
+    }
+    return { ...download, fileId };
   }
 
   listServers(): McpServerRecord[] {
@@ -518,6 +623,13 @@ export class McpClientManager {
             onUnauthorized: () => authorization.refreshAccessToken(service),
             ...(authorization.requestElicitation
               ? { requestElicitation: authorization.requestElicitation }
+              : {}),
+            // Drive may return whole files as base64 for email attachments.
+            ...(service === 'drive'
+              ? {
+                  maxResponseBytes:
+                    MAX_DRIVE_DOWNLOAD_CONTENT_LENGTH + 1_000_000,
+                }
               : {}),
           });
         } else {
@@ -854,6 +966,57 @@ function limitOutput(value: unknown): unknown {
     message: 'MCP tool output exceeded the 1 MB limit and was truncated.',
     preview: serialized.slice(0, TOOL_OUTPUT_PREVIEW_LENGTH),
   };
+}
+
+export function parseDriveFileContent(
+  result: unknown,
+): Omit<DriveFileDownload, 'fileId'> | undefined {
+  const record = asRecord(result);
+  const candidates: Record<string, unknown>[] = [
+    asRecord(record.structuredContent),
+    record,
+  ];
+  for (const item of Array.isArray(record.content) ? record.content : []) {
+    const text = asRecord(item).text;
+    if (typeof text !== 'string') continue;
+    try {
+      candidates.push(asRecord(JSON.parse(text)));
+    } catch {
+      // Non-JSON text is not file content.
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (
+      typeof candidate.title === 'string' &&
+      typeof candidate.mimeType === 'string' &&
+      typeof candidate.content === 'string' &&
+      candidate.content.length > 0
+    ) {
+      return {
+        title: candidate.title,
+        mimeType: candidate.mimeType,
+        content: candidate.content,
+      };
+    }
+  }
+  return undefined;
+}
+
+function readCallToolText(result: unknown): string {
+  const content = asRecord(result).content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((item) => asRecord(item).text)
+    .filter((text): text is string => typeof text === 'string')
+    .join('\n')
+    .slice(0, 1_000);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 function safeError(error: unknown): string {

@@ -1,9 +1,15 @@
-import type { ProviderSettings, SaveProviderInput } from './provider-contracts';
+import type {
+  ListProviderModelsInput,
+  ProviderModelsResult,
+  ProviderSettings,
+  SaveProviderInput,
+} from './provider-contracts';
 import type {
   SaveSearchProviderInput,
   SearchProviderSettings,
 } from './search-provider-contracts';
 import type { AttachedFile } from './attachment-contracts';
+import type { SendEmailInput, SendEmailResult } from './email-contracts';
 import type {
   MemoryListInput,
   MemoryRecord,
@@ -14,6 +20,7 @@ import type {
 import type {
   AgentEvent,
   SendMessageInput,
+  SetToolPermissionModeInput,
   ToolApprovalDecisionInput,
   UserQuestionAnswerInput,
 } from './chat-contracts';
@@ -62,7 +69,13 @@ export type DesktopApi = {
     cancelRun: (runId: string) => Promise<boolean>;
     decideToolApproval: (input: ToolApprovalDecisionInput) => Promise<boolean>;
     answerUserQuestions: (input: UserQuestionAnswerInput) => Promise<boolean>;
+    setToolPermissionMode: (
+      input: SetToolPermissionModeInput,
+    ) => Promise<boolean>;
     subscribe: (listener: (event: AgentEvent) => void) => () => void;
+  };
+  email: {
+    sendDraft: (input: SendEmailInput) => Promise<SendEmailResult>;
   };
   providers: {
     list: () => Promise<ProviderSettings>;
@@ -73,6 +86,9 @@ export type DesktopApi = {
       enabled: boolean,
     ) => Promise<ProviderSettings>;
     select: (providerId: string | null) => Promise<ProviderSettings>;
+    listModels: (
+      input: ListProviderModelsInput,
+    ) => Promise<ProviderModelsResult>;
   };
   searchProvider: {
     get: () => Promise<SearchProviderSettings>;

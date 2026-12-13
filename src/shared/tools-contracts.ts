@@ -1,4 +1,9 @@
 import type { UserQuestion, UserQuestionAnswer } from './chat-contracts';
+import type {
+  EmailDriveAttachment,
+  EmailMessagePayload,
+  SendEmailResult,
+} from './email-contracts';
 import type { McpToolRecord } from './mcp-contracts';
 import type {
   FindMcpServerOutput,
@@ -46,6 +51,14 @@ export interface ToolRuntime {
     input: unknown,
     context: ToolExecutionContext,
   ): Promise<unknown>;
+  sendEmail?(
+    input: EmailMessagePayload,
+    context: ToolExecutionContext,
+  ): Promise<SendEmailResult>;
+  downloadDriveAttachment?(
+    fileId: string,
+    context: ToolExecutionContext,
+  ): Promise<EmailDriveAttachment>;
   findMcpServer?(query: string): Promise<FindMcpServerOutput>;
   installMcpServer?(
     input: InstallMcpServerInput,

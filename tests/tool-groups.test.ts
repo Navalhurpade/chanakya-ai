@@ -30,7 +30,7 @@ const context = (
     requestApproval: async () => 'approved',
     requestUserQuestions: async () => [],
     internetEnabled: overrides.internetEnabled ?? true,
-    toolPermissionMode: overrides.toolPermissionMode ?? 'allow-conversation',
+    getToolPermissionMode: () => overrides.toolPermissionMode ?? 'allow-conversation',
   }) as never;
 
 const mcpTool = (overrides: Partial<McpToolRecord> = {}): McpToolRecord => ({
@@ -246,13 +246,13 @@ test('validates multiple groups, duplicates, and unavailable integrations', () =
 test('keyword misses do not prevent discovering and activating a group', () => {
   const selector = createToolGroupSelector();
   const available = new Set(selector.getAllGroups().map((group) => group.id));
-  const selected = selector.selectGroupsForRequest(
+  const result = selector.selectGroupsForRequest(
     'hello there',
     'conversation-id',
     new Set(PRELOADED_TOOL_GROUP_IDS),
     available,
   );
-  assert.deepEqual(selected, []);
+  assert.deepEqual(result.groups, []);
 
   const tools = getToolsForNode(
     'chat',

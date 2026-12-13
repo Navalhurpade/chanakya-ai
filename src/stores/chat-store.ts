@@ -10,6 +10,7 @@ import type {
   ToolPermissionMode,
 } from '../shared/chat-contracts';
 import type { AttachedFile } from '../shared/attachment-contracts';
+import type { EmailCardState } from '../shared/email-contracts';
 
 export type ChatMessage = {
   id?: string;
@@ -27,6 +28,7 @@ export type ChatMessage = {
   toolActivities?: ToolActivity[];
   toolGroupActivities?: ToolGroupActivity[];
   reasoningSegments?: ReasoningSegment[];
+  emailCards?: Record<string, EmailCardState>;
 };
 
 export type Conversation = {
@@ -100,6 +102,13 @@ type ChatStore = {
     messageId: string,
     activity: ToolGroupActivity,
   ) => void;
+  transitionEmailCard: (
+    conversationId: string,
+    messageId: string,
+    toolCallId: string,
+    base: EmailCardState,
+    transition: (current: EmailCardState) => EmailCardState | null,
+  ) => EmailCardState | null;
   completeAssistantMessage: (conversationId: string, messageId: string) => void;
   failAssistantMessage: (
     conversationId: string,
@@ -374,6 +383,40 @@ export const useChatStore = create<ChatStore>()(
               : conversation,
           ),
         })),
+      transitionEmailCard: (
+        conversationId,
+        messageId,
+        toolCallId,
+        base,
+        transition,
+      ) => {
+        let next: EmailCardState | null = null;
+        set((state) => ({
+          conversations: state.conversations.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: conversation.messages.map((message) => {
+                    if (message.id !== messageId) return message;
+                    const candidate = transition(
+                      message.emailCards?.[toolCallId] ?? base,
+                    );
+                    if (!candidate) return message;
+                    next = candidate;
+                    return {
+                      ...message,
+                      emailCards: {
+                        ...message.emailCards,
+                        [toolCallId]: candidate,
+                      },
+                    };
+                  }),
+                }
+              : conversation,
+          ),
+        }));
+        return next;
+      },
       completeAssistantMessage: (conversationId, messageId) =>
         set((state) => ({
           conversations: state.conversations.map((conversation) =>
