@@ -10,6 +10,10 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 const config = {
   packagerConfig: {
     extraResource: ['skills'],
+    extendInfo: {
+      NSMicrophoneUsageDescription:
+        'Chanakya uses your microphone for voice input and conversation.',
+    },
     asar: {
       unpack: '**/*.node',
     },

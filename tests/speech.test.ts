@@ -368,3 +368,220 @@ test('connection tests run separately for each audio capability', async () => {
   assert.match(tts.message, /Text-to-speech connection succeeded/);
   assert.equal(calls, 2);
 });
+
+test('validates synthesized audio content types and binary payloads', async () => {
+  const wav = createSpeechTestWav({ durationMs: 30 });
+  let response = new Response(wav, {
+    status: 200,
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const fetchFn: SpeechFetch = async () => response;
+  const adapter = createOpenAiCompatibleTextToSpeechAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    { fetchFn },
+  );
+
+  const octet = await adapter.synthesize({ text: 'Hello' });
+  assert.equal(octet.mimeType, 'audio/wav');
+  assert.deepEqual([...octet.audio], [...wav]);
+
+  response = new Response(JSON.stringify({ error: 'not audio' }), {
+    status: 200,
+    headers: { 'content-type': 'audio/mpeg' },
+  });
+  await assert.rejects(
+    adapter.synthesize({ text: 'Hello' }),
+    /did not return audio/i,
+  );
+
+  response = new Response('plain text failure', {
+    status: 200,
+    headers: { 'content-type': 'text/plain' },
+  });
+  await assert.rejects(
+    adapter.synthesize({ text: 'Hello' }),
+    /did not return audio/i,
+  );
+
+  response = new Response(new Uint8Array([1, 2, 3, 4]), {
+    status: 200,
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  await assert.rejects(
+    adapter.synthesize({ text: 'Hello' }),
+    /not a recognized audio format/i,
+  );
+
+  response = new Response(new Uint8Array(0), {
+    status: 200,
+    headers: { 'content-type': 'audio/wav' },
+  });
+  await assert.rejects(
+    adapter.synthesize({ text: 'Hello' }),
+    /empty audio response/i,
+  );
+});
+
+test('rejects HTML transcription responses and reports network failures and cancellation', async () => {
+  const adapter = createOpenAiCompatibleSpeechToTextAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    {
+      fetchFn: async () =>
+        new Response('<!DOCTYPE html><html>not an API</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+    },
+  );
+  await assert.rejects(
+    adapter.transcribe({
+      audio: createSpeechTestWav({ durationMs: 20 }),
+      mimeType: 'audio/wav',
+    }),
+    /did not return a transcription/i,
+  );
+
+  const networkAdapter = createOpenAiCompatibleSpeechToTextAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    {
+      fetchFn: async () => {
+        throw new TypeError('fetch failed');
+      },
+    },
+  );
+  await assert.rejects(
+    networkAdapter.transcribe({
+      audio: createSpeechTestWav({ durationMs: 20 }),
+    }),
+    /Unable to reach Voice backend/i,
+  );
+
+  const controller = new AbortController();
+  const abortableAdapter = createOpenAiCompatibleTextToSpeechAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    {
+      fetchFn: async (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          };
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener('abort', abort, { once: true });
+        }),
+    },
+  );
+  const pending = abortableAdapter.synthesize({
+    text: 'Cancel me',
+    signal: controller.signal,
+  });
+  controller.abort();
+  await assert.rejects(pending, /was cancelled/i);
+
+  const timeoutAdapter = createOpenAiCompatibleSpeechToTextAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    {
+      timeoutMs: 15,
+      fetchFn: async (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          const abort = () => {
+            const error = new Error('timed out');
+            error.name = 'TimeoutError';
+            reject(error);
+          };
+          if (init?.signal?.aborted) abort();
+          else init?.signal?.addEventListener('abort', abort, { once: true });
+        }),
+    },
+  );
+  await assert.rejects(
+    timeoutAdapter.transcribe({
+      audio: createSpeechTestWav({ durationMs: 20 }),
+    }),
+    /Timed out/i,
+  );
+});
+
+test('uses neutral default TTS voice parameters with provider overrides', async () => {
+  const requests: Array<Record<string, unknown>> = [];
+  const fetchFn: SpeechFetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(new Uint8Array([1, 2, 3]), {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+  const defaultsAdapter = createOpenAiCompatibleTextToSpeechAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'auto',
+      parameters: {},
+    },
+    { fetchFn },
+  );
+  await defaultsAdapter.synthesize({ text: 'Hello' });
+  assert.equal(requests[0].voice, 'alloy');
+  assert.equal(requests[0].speed, 0.95);
+
+  const overriddenAdapter = createOpenAiCompatibleTextToSpeechAdapter(
+    {
+      providerName: 'Voice backend',
+      kind: 'custom',
+      baseUrl: 'https://speech.example/v1',
+      apiKey: 'secret',
+      enabled: true,
+      model: 'neural-tts',
+      parameters: { voice: 'calm-neutral', speed: 0.9, pitch: -2 },
+    },
+    { fetchFn },
+  );
+  await overriddenAdapter.synthesize({ text: 'Hello' });
+  assert.equal(requests[1].voice, 'calm-neutral');
+  assert.equal(requests[1].speed, 0.9);
+  assert.equal(requests[1].pitch, -2);
+});

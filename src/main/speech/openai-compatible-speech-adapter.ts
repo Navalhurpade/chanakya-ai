@@ -17,6 +17,14 @@ import {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 50_000_000;
 
+// A neutral, measured default for OpenAI-compatible speech endpoints. Provider
+// parameter overrides (voice, speed, pitch, etc.) always take precedence, so a
+// provider can use its own voice identifiers without any special casing here.
+const DEFAULT_TTS_PARAMETERS = {
+  voice: 'alloy',
+  speed: 0.95,
+} as const;
+
 export type SpeechFetch = (
   input: string,
   init?: RequestInit,
@@ -196,16 +204,29 @@ function validateParameters(
   }
 }
 
+function isAbortLikeError(
+  error: unknown,
+): error is { name: string; message?: string } {
+  if (typeof error !== 'object' || error === null || !('name' in error)) {
+    return false;
+  }
+  const name = String((error as { name: unknown }).name);
+  return name === 'AbortError' || name === 'TimeoutError';
+}
+
 function mapRequestError(
   error: unknown,
   capability: 'speech-to-text' | 'text-to-speech',
   providerName: string,
 ): SpeechProviderError {
   if (error instanceof SpeechProviderError) return error;
-  if (
-    error instanceof Error &&
-    (error.name === 'TimeoutError' || error.name === 'AbortError')
-  ) {
+  if (isAbortLikeError(error)) {
+    if (error.name === 'AbortError') {
+      return new SpeechProviderError(
+        `The ${speechCapabilityLabel(capability).toLowerCase()} request was cancelled.`,
+        capability,
+      );
+    }
     return new SpeechProviderError(
       `Timed out while connecting to ${speechCapabilityLabel(capability).toLowerCase()} for ${providerName}.`,
       capability,
@@ -215,6 +236,80 @@ function mapRequestError(
     `Unable to reach ${providerName} for ${speechCapabilityLabel(capability).toLowerCase()}. Check the endpoint and your connection.`,
     capability,
   );
+}
+
+function bytesStartWith(bytes: Uint8Array, signature: number[], offset = 0) {
+  if (bytes.length < offset + signature.length) return false;
+  return signature.every(
+    (value, index) => bytes[offset + index] === value,
+  );
+}
+
+function asciiBytes(value: string): number[] {
+  return Array.from(value, (character) => character.charCodeAt(0));
+}
+
+// Content-type headers are not always reliable on OpenAI-compatible speech
+// relays, so octet-stream or missing types are verified against common audio
+// container signatures before the bytes are passed to playback.
+export function sniffAudioMimeType(bytes: Uint8Array): string | undefined {
+  if (bytes.length === 0) return undefined;
+  if (
+    bytesStartWith(bytes, asciiBytes('RIFF')) &&
+    bytesStartWith(bytes, asciiBytes('WAVE'), 8)
+  ) {
+    return 'audio/wav';
+  }
+  if (bytesStartWith(bytes, asciiBytes('ID3'))) return 'audio/mpeg';
+  if (bytes.length >= 2 && bytes[0] === 0xff) {
+    const second = bytes[1];
+    if (
+      (second & 0xe0) === 0xe0 &&
+      second !== 0xff &&
+      (second & 0x06) !== 0
+    ) {
+      return 'audio/mpeg';
+    }
+  }
+  if (bytesStartWith(bytes, asciiBytes('OggS'))) return 'audio/ogg';
+  if (bytesStartWith(bytes, asciiBytes('fLaC'))) return 'audio/flac';
+  if (bytesStartWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return 'audio/webm';
+  if (
+    bytesStartWith(bytes, asciiBytes('ftyp'), 4) ||
+    bytesStartWith(bytes, asciiBytes('styp'), 4)
+  ) {
+    return 'audio/mp4';
+  }
+  if (bytesStartWith(bytes, asciiBytes('FORM'))) return 'audio/aiff';
+  if (bytesStartWith(bytes, asciiBytes('caff'))) return 'audio/x-caf';
+  return undefined;
+}
+
+function looksLikeTextPayload(bytes: Uint8Array): boolean {
+  const preview = new TextDecoder('utf-8', { fatal: false })
+    .decode(bytes.slice(0, 512))
+    .trimStart();
+  if (!preview) return false;
+  const first = preview[0];
+  if (first !== '{' && first !== '[' && first !== '<') return false;
+  // Binary audio containers do not begin with JSON/XML/HTML markers. Only flag
+  // payloads whose preview is overwhelmingly printable text.
+  let printable = 0;
+  const limit = Math.min(preview.length, 256);
+  for (let index = 0; index < limit; index += 1) {
+    const code = preview.charCodeAt(index);
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code <= 126)) {
+      printable += 1;
+    }
+  }
+  return limit > 0 && printable / limit > 0.9;
+}
+
+function bodyPreview(bytes: Uint8Array): string {
+  return new TextDecoder('utf-8', { fatal: false })
+    .decode(bytes.slice(0, 4_096))
+    .trim()
+    .slice(0, 300);
 }
 
 function encodedParameters(
@@ -291,6 +386,18 @@ export function createOpenAiCompatibleSpeechToTextAdapter(
         );
       }
 
+      const responseContentType =
+        response.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
+      if (
+        responseContentType.includes('html') ||
+        /^\s*</.test(body.slice(0, 64))
+      ) {
+        throw new SpeechProviderError(
+          `The speech-to-text endpoint did not return a transcription (received ${responseContentType || 'HTML'} from ${endpoint}).`,
+          capability,
+        );
+      }
+
       let parsed: unknown;
       try {
         parsed = JSON.parse(body);
@@ -339,7 +446,10 @@ export function createOpenAiCompatibleTextToSpeechAdapter(
       }
       validateParameters(config.parameters, capability);
 
-      const parameters = encodedParameters(config.parameters);
+      const parameters = {
+        ...DEFAULT_TTS_PARAMETERS,
+        ...encodedParameters(config.parameters),
+      };
       const body = JSON.stringify({
         ...parameters,
         model: config.model.trim(),
@@ -360,6 +470,17 @@ export function createOpenAiCompatibleTextToSpeechAdapter(
 
       if (!response.ok) {
         throw await providerHttpError(response, capability, config, endpoint);
+      }
+
+      const declaredLength = Number(
+        response.headers.get('content-length')?.trim() ?? '',
+      );
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) {
+        throw new SpeechProviderError(
+          'The provider returned an oversized audio response.',
+          capability,
+          response.status,
+        );
       }
 
       let bytes: Uint8Array;
@@ -383,23 +504,41 @@ export function createOpenAiCompatibleTextToSpeechAdapter(
       }
 
       const rawContentType =
-        response.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
-      if (rawContentType.includes('json') || rawContentType.includes('html')) {
-        const preview = new TextDecoder()
-          .decode(bytes.slice(0, 4_096))
-          .trim()
-          .slice(0, 300);
+        response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ??
+        '';
+      if (looksLikeTextPayload(bytes)) {
+        const preview = bodyPreview(bytes);
         throw new SpeechProviderError(
-          `The text-to-speech endpoint did not return audio (received ${rawContentType || 'an unexpected body'})${preview ? `: ${preview}` : '.'}`,
+          `The text-to-speech endpoint did not return audio (received ${rawContentType || 'a text payload'})${preview ? `: ${preview}` : '.'}`,
           capability,
           response.status,
         );
       }
-      const mimeType =
-        rawContentType.startsWith('audio/') ||
-        rawContentType === 'application/octet-stream'
-          ? rawContentType
-          : 'audio/mpeg';
+
+      const sniffed = sniffAudioMimeType(bytes);
+      let mimeType: string;
+      if (rawContentType.startsWith('audio/')) {
+        mimeType = rawContentType;
+      } else if (
+        rawContentType === 'application/octet-stream' ||
+        rawContentType === ''
+      ) {
+        if (!sniffed) {
+          throw new SpeechProviderError(
+            `The text-to-speech endpoint returned data that is not a recognized audio format${rawContentType ? ` (${rawContentType})` : ''}.`,
+            capability,
+            response.status,
+          );
+        }
+        mimeType = sniffed;
+      } else {
+        const preview = bodyPreview(bytes);
+        throw new SpeechProviderError(
+          `The text-to-speech endpoint did not return audio (received ${rawContentType})${preview ? `: ${preview}` : '.'}`,
+          capability,
+          response.status,
+        );
+      }
       return { audio: bytes, mimeType };
     },
   };

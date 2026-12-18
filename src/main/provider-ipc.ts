@@ -25,6 +25,8 @@ import {
   createProviderSpeechAdapter,
   getProviderAudioCapability,
   testSpeechConnection,
+  type SpeechToTextAdapter,
+  type TextToSpeechAdapter,
 } from './speech';
 import { validateHttpEndpoint } from './url-validation';
 
@@ -62,8 +64,20 @@ export async function loadProviderForChat(providerId: string) {
 
 export async function loadSpeechAdapterForProvider(
   providerId: string,
+  capability: 'speech-to-text',
+): Promise<SpeechToTextAdapter>;
+export async function loadSpeechAdapterForProvider(
+  providerId: string,
+  capability: 'text-to-speech',
+): Promise<TextToSpeechAdapter>;
+export async function loadSpeechAdapterForProvider(
+  providerId: string,
   capability: SpeechCapabilityKey,
-) {
+): Promise<SpeechToTextAdapter | TextToSpeechAdapter>;
+export async function loadSpeechAdapterForProvider(
+  providerId: string,
+  capability: SpeechCapabilityKey,
+): Promise<SpeechToTextAdapter | TextToSpeechAdapter> {
   const settings = await loadStoredSettings();
   const provider = settings.providers.find((item) => item.id === providerId);
   if (!provider || !provider.enabled) {

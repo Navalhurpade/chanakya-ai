@@ -93,6 +93,18 @@ import { ToolIntegrationIndicators } from './components/ToolIntegrationIndicator
 import { EmailCard } from './components/EmailCards';
 import { deriveEmailCardState } from './components/email-card-state';
 import { generatedFileInputSchema, type GeneratedFileInput } from './shared/generated-file-contracts';
+import {
+  VoiceContinuousButton,
+  VoicePushToTalkButton,
+  VoiceSessionBar,
+  VoiceSpeakToggle,
+} from './components/VoiceControls';
+import {
+  cancelDesktopVoiceRequest,
+  synthesizeWithDesktopVoice,
+  transcribeWithDesktopVoice,
+  useDesktopVoice,
+} from './voice/use-desktop-voice';
 import './index.css';
 
 type SettingsTab = 'appearance' | 'providers' | 'memory' | 'skills' | 'mcp' | 'google';
@@ -275,6 +287,9 @@ function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>('ask');
+  const [speakReplies, setSpeakReplies] = useState(
+    () => localStorage.getItem('chanakya-speak-replies') !== 'false',
+  );
   const [toast, setToast] = useState('');
   const [activeRun, setActiveRun] = useState<ActiveChatRun | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<PendingApproval[]>([]);
@@ -327,6 +342,7 @@ function App() {
   const chatRef = useRef<HTMLElement>(null);
   const activeRunRef = useRef<ActiveChatRun | null>(null);
   const pendingAgentContinuationRef = useRef<PendingAgentContinuation | null>(null);
+  const voiceInputPendingRef = useRef(false);
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeId);
   const toolPermissionMode = activeConversation
@@ -343,6 +359,65 @@ function App() {
         : selectedProvider.model
       : (draftModel ?? selectedProvider.model)
     : null;
+  const selectedProviderRef = useRef<Provider | undefined>(selectedProvider);
+  selectedProviderRef.current = selectedProvider;
+  const chatModeRef = useRef<ChatMode>(chatMode);
+  chatModeRef.current = chatMode;
+  const ttsAvailable = Boolean(
+    selectedProvider?.capabilities.textToSpeech.enabled &&
+      selectedProvider.capabilities.textToSpeech.model.trim(),
+  );
+
+  const voiceController = useDesktopVoice({
+    getSpeechInputError: () => getCurrentSpeechInputError(),
+    transcribe: async (recording, { requestId }) => {
+      const provider = selectedProviderRef.current;
+      const inputError = getCurrentSpeechInputError();
+      if (!provider) throw new Error('No model is selected. Choose a provider and model before using voice.');
+      if (inputError) throw new Error(inputError);
+      return transcribeWithDesktopVoice(provider.id, recording, requestId);
+    },
+    cancelRequest: cancelDesktopVoiceRequest,
+    synthesize: synthesizeWithDesktopVoice,
+    onPushToTalkTranscript: (text) => {
+      setInput((current) => {
+        const existing = current.trim();
+        return existing ? `${existing} ${text}` : text;
+      });
+      voiceInputPendingRef.current = true;
+      setToast('Transcription ready — press Enter to send.');
+      window.requestAnimationFrame(() => {
+        const textarea = messageRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    },
+    submitContinuousTranscript: async (text) => {
+      if (activeRunRef.current) {
+        throw new Error('A response is already in progress. Wait for it to finish and try again.');
+      }
+      const accepted = await runChatMessage(text, [], chatModeRef.current, { voiceOrigin: true });
+      if (!accepted) {
+        throw new Error(
+          selectedProviderRef.current
+            ? 'The voice message could not be submitted. Check the provider settings and try again.'
+            : 'No model is selected. Choose a provider and model before using voice.',
+        );
+      }
+    },
+    cancelGeneration: async () => {
+      const run = activeRunRef.current;
+      if (!run) return;
+      try {
+        await window.chanakya.chat.cancelRun(run.runId);
+      } catch (error) {
+        setToast(getErrorMessage(error));
+        throw error;
+      }
+    },
+  });
+
   const searchProviderReady = Boolean(searchProviderSettings.enabled && searchProviderSettings.url);
   const visibleConversations = useMemo(
     () =>
@@ -417,6 +492,7 @@ function App() {
         setDraftPermissionMode('ask');
         setDraftModel(null);
         setPermissionMenuOpen(false);
+        voiceInputPendingRef.current = false;
         messageRef.current?.focus();
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
@@ -468,6 +544,7 @@ function App() {
           break;
         case 'text-delta':
           store.appendAssistantDelta(event.conversationId, event.assistantMessageId, event.delta);
+          voiceController.appendAssistantDelta(event.delta);
           break;
         case 'model-info':
           store.setAssistantModelInfo(event.conversationId, event.assistantMessageId, event.modelInfo);
@@ -514,6 +591,7 @@ function App() {
           settleAgentContinuation(true);
           activeRunRef.current = null;
           setActiveRun(null);
+          voiceController.finishAssistantResponse('completed');
           break;
         case 'error':
           clearApproval();
@@ -522,6 +600,7 @@ function App() {
           settleAgentContinuation(false);
           activeRunRef.current = null;
           setActiveRun(null);
+          voiceController.finishAssistantResponse('error');
           break;
         case 'generation-cancelled':
           clearApproval();
@@ -530,6 +609,7 @@ function App() {
           settleAgentContinuation(false);
           activeRunRef.current = null;
           setActiveRun(null);
+          voiceController.finishAssistantResponse('cancelled');
           break;
       }
     }
@@ -774,18 +854,52 @@ function App() {
     await chooseModel(provider.id, provider.model);
   }
 
+  function getCurrentSpeechInputError(): string | null {
+    const provider = selectedProviderRef.current;
+    if (!provider) {
+      return 'No model is selected. Choose a provider and model before using voice.';
+    }
+    if (!provider.enabled) {
+      return 'The selected provider is disabled. Choose an enabled provider before using voice.';
+    }
+    const capability = provider.capabilities.speechToText;
+    if (!capability.enabled) {
+      return `Speech-to-text is not enabled for ${provider.name}. Configure it in provider settings.`;
+    }
+    if (!capability.model.trim()) {
+      return `Speech-to-text for ${provider.name} has no model identifier. Configure it in provider settings.`;
+    }
+    return null;
+  }
+
+  function toggleSpeakReplies() {
+    setSpeakReplies((current) => {
+      const next = !current;
+      localStorage.setItem('chanakya-speak-replies', String(next));
+      return next;
+    });
+  }
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current) return;
     const messageAttachments = attachedFiles;
     const messageContent = input;
+    const voiceOrigin = voiceInputPendingRef.current;
+    voiceInputPendingRef.current = false;
     setInput('');
     setAttachedFiles([]);
     if (messageRef.current) messageRef.current.style.height = 'auto';
-    await runChatMessage(messageContent, messageAttachments, chatMode);
+    await runChatMessage(messageContent, messageAttachments, chatMode, { voiceOrigin });
   }
 
-  async function runChatMessage(content: string, messageAttachments: AttachedFile[], mode: ChatMode) {
+  async function runChatMessage(
+    content: string,
+    messageAttachments: AttachedFile[],
+    mode: ChatMode,
+    options?: { voiceOrigin?: boolean },
+  ): Promise<boolean> {
+    if (activeRunRef.current) return false;
     const submitted = submitMessage(
       content,
       selectedProvider
@@ -795,8 +909,10 @@ function App() {
       toolPermissionMode,
       mode,
     );
-    if (!submitted || !selectedProvider) return;
+    if (!submitted) return false;
+    if (!selectedProvider) return false;
 
+    const providerForRun = selectedProvider;
     const run: ActiveChatRun = {
       runId: crypto.randomUUID(),
       conversationId: submitted.conversationId,
@@ -804,6 +920,15 @@ function App() {
     };
     activeRunRef.current = run;
     setActiveRun(run);
+    const shouldSpeak = Boolean(
+      providerForRun.capabilities.textToSpeech.enabled &&
+        providerForRun.capabilities.textToSpeech.model.trim() &&
+        (speakReplies || options?.voiceOrigin),
+    );
+    voiceController.prepareAssistantResponse({
+      providerId: providerForRun.id,
+      speak: shouldSpeak,
+    });
     try {
       const conversation = useChatStore.getState().conversations.find((item) => item.id === submitted.conversationId);
       const messages =
@@ -826,18 +951,21 @@ function App() {
       await window.chanakya.chat.sendMessage({
         ...run,
         mode,
-        providerId: selectedProvider.id,
+        providerId: providerForRun.id,
         ...(selectedModel ? { model: selectedModel } : {}),
         internetEnabled,
         toolPermissionMode,
         messages,
       });
+      return true;
     } catch (error) {
       useChatStore.getState().failAssistantMessage(run.conversationId, run.assistantMessageId, getErrorMessage(error));
+      voiceController.finishAssistantResponse('error');
       if (activeRunRef.current?.runId === run.runId) {
         activeRunRef.current = null;
         setActiveRun(null);
       }
+      return false;
     }
   }
 
@@ -892,16 +1020,11 @@ function App() {
   }
 
   async function stopGeneration() {
-    const run = activeRunRef.current;
-    if (!run) return;
-    try {
-      await window.chanakya.chat.cancelRun(run.runId);
-    } catch (error) {
-      setToast(getErrorMessage(error));
-    }
+    await voiceController.interrupt();
   }
 
   function handleInput(event: ChangeEvent<HTMLTextAreaElement>) {
+    voiceInputPendingRef.current = false;
     setInput(event.currentTarget.value);
   }
 
@@ -974,6 +1097,7 @@ function App() {
             setDraftPermissionMode('ask');
             setDraftModel(null);
             setPermissionMenuOpen(false);
+            voiceInputPendingRef.current = false;
             messageRef.current?.focus();
           }}
         >
@@ -1160,6 +1284,7 @@ function App() {
             <Welcome
               onConnect={showSettings}
               onSuggestion={(prompt) => {
+                voiceInputPendingRef.current = false;
                 setInput(prompt);
                 messageRef.current?.focus();
               }}
@@ -1195,6 +1320,7 @@ function App() {
           )}
         </section>
         <footer className="composer-wrap">
+          <VoiceSessionBar controller={voiceController} />
           <form className="composer" onSubmit={sendMessage}>
             <textarea
               ref={messageRef}
@@ -1283,6 +1409,17 @@ function App() {
                 >
                   <Globe size={16} />
                 </button>
+                <VoiceContinuousButton
+                  controller={voiceController}
+                  busyConversation={activeRun !== null}
+                />
+                <VoiceSpeakToggle
+                  enabled={speakReplies}
+                  available={ttsAvailable}
+                  model={selectedProvider?.capabilities.textToSpeech.model}
+                  providerName={selectedProvider?.name}
+                  onToggle={toggleSpeakReplies}
+                />
                 <span className="tool-divider" />
                 <button
                   type="button"
@@ -1354,6 +1491,10 @@ function App() {
                 <ToolIntegrationIndicators
                   groupActivities={activeRunMessage?.toolGroupActivities}
                   toolActivities={activeRunMessage?.toolActivities}
+                />
+                <VoicePushToTalkButton
+                  controller={voiceController}
+                  disabled={activeRun !== null}
                 />
                 {activeRun ? (
                   <button
@@ -3696,9 +3837,12 @@ type AudioCapabilityDraft = {
   parameters: string;
 };
 
-const INITIAL_TEXT_TO_SPEECH_MODEL = 'neural-tts';
+const DEFAULT_SPEECH_MODEL = 'auto';
 
-function capabilityToDraft(capability: AudioCapabilityConfig | undefined, defaultModel = ''): AudioCapabilityDraft {
+function capabilityToDraft(
+  capability: AudioCapabilityConfig | undefined,
+  defaultModel = DEFAULT_SPEECH_MODEL,
+): AudioCapabilityDraft {
   return {
     enabled: capability?.enabled ?? false,
     model: capability?.model?.trim() ? capability.model : defaultModel,
@@ -3779,10 +3923,8 @@ function SpeechCapabilityFields({
           onChange={(event) =>
             update({
               enabled: event.target.checked,
-              ...(capability === 'text-to-speech' &&
-              event.target.checked &&
-              !draft.model.trim()
-                ? { model: INITIAL_TEXT_TO_SPEECH_MODEL }
+              ...(event.target.checked && !draft.model.trim()
+                ? { model: DEFAULT_SPEECH_MODEL }
                 : {}),
             })
           }
@@ -3802,7 +3944,7 @@ function SpeechCapabilityFields({
             maxLength={200}
             value={draft.model}
             onChange={(event) => update({ model: event.target.value })}
-            placeholder={capability === 'speech-to-text' ? 'e.g. whisper-1' : 'e.g. neural-tts'}
+            placeholder={capability === 'speech-to-text' ? 'e.g. auto or whisper-1' : 'e.g. auto or neural-tts'}
           />
         </label>
         <label className="settings-field">
@@ -3872,7 +4014,7 @@ function ProviderForm({
     capabilityToDraft(provider?.capabilities.speechToText),
   );
   const [textToSpeech, setTextToSpeech] = useState<AudioCapabilityDraft>(() =>
-    capabilityToDraft(provider?.capabilities.textToSpeech, provider ? '' : INITIAL_TEXT_TO_SPEECH_MODEL),
+    capabilityToDraft(provider?.capabilities.textToSpeech),
   );
   const [testingSpeech, setTestingSpeech] = useState<SpeechCapabilityKey | null>(null);
   const [speechTestResults, setSpeechTestResults] = useState<

@@ -20,6 +20,12 @@ import type {
   MemoryUpdateInput,
 } from './memory-contracts';
 import type {
+  VoiceSynthesizeInput,
+  VoiceSynthesizeResult,
+  VoiceTranscribeInput,
+  VoiceTranscribeResult,
+} from './voice-contracts';
+import type {
   AgentEvent,
   SendMessageInput,
   SetToolPermissionModeInput,
@@ -75,6 +81,13 @@ export type DesktopApi = {
       input: SetToolPermissionModeInput,
     ) => Promise<boolean>;
     subscribe: (listener: (event: AgentEvent) => void) => () => void;
+  };
+  voice: {
+    transcribe: (input: VoiceTranscribeInput) => Promise<VoiceTranscribeResult>;
+    synthesize: (
+      input: VoiceSynthesizeInput,
+    ) => Promise<VoiceSynthesizeResult>;
+    cancel: (requestId: string) => Promise<boolean>;
   };
   email: {
     sendDraft: (input: SendEmailInput) => Promise<SendEmailResult>;

@@ -35,6 +35,16 @@ Optional speech capabilities are configured separately per provider and never as
 
 By default speech capabilities reuse the provider's base URL, API key, and custom headers. Each provider card and provider form can test speech-to-text and text-to-speech independently; unavailable capabilities explain the failure instead of falling back to the chat endpoint. The speech implementation is hidden behind reusable main-process adapters so local speech backends can be added later. Offline speech and a speech-provider marketplace are not included.
 
+Audio models are configured independently. Enabling a capability defaults its model identifier to `auto`, and it can be changed to a specific model such as `neural-tts` or `whisper-1`. Text-to-speech requests use a neutral, measured default voice (`alloy`, speed `0.95`); providers that support additional fields can override them through the capability's request parameters (for example `voice`, `speed`, or `pitch`). Speech credentials stay in the main process; the renderer sends audio through validated `voice:transcribe`, `voice:synthesize`, and `voice:cancel` IPC channels.
+
+### Voice interaction
+
+- **Push-to-talk** - use the microphone button beside the composer to record, stop, and transcribe speech. The recognized transcription is placed in the composer so it can be reviewed, edited, and submitted through the existing Ask/Agent chat pipeline. Recording permission, unsupported, empty, too-short, and provider errors are reported in the voice status bar.
+- **Continuous conversation** - the hands-free control runs Listening → Transcribing → Thinking → Speaking → Listening. Energy-based voice activity detection endpoints utterances, automatically submits completed speech through the existing chat pipeline, and resumes listening after the assistant finishes. The microphone capture is paused while the assistant is thinking and speaking so it does not capture the assistant's own output.
+- **Spoken responses** - responses are converted to natural speech, with Markdown, code blocks, tables, links, and raw URLs omitted. Long responses are split into sentence-sized chunks and synthesized/played sequentially with one-chunk prefetch. A speaker control toggles spoken replies; text responses stream normally regardless of audio playback.
+- **Interruption and cleanup** - Interrupt/Stop controls cancel pending speech synthesis, stop active audio playback, cancel pending voice requests, and coordinate with the existing chat run cancellation. Stopping a continuous session releases the microphone and cleans up audio resources.
+- **Scope** - v1 has no wake-word detection, offline speech models, acoustic barge-in, or separate voice agent. Interruption while speaking is explicit through the voice controls or composer stop button.
+
 ### Google Sign-In and Google Workspace
 
 - **Google Sign-In** uses the system browser with a localhost loopback redirect, PKCE, and a cryptographically random state value. The account name, email address, and profile picture are shown in **Settings → Google account**.
@@ -152,6 +162,7 @@ src/
 │   ├── memory-store.ts           # SQLite schema, FTS5, and memory operations
 │   ├── provider-ipc.ts           # Provider settings and encrypted storage
 │   ├── speech/                   # Reusable speech capability adapters
+│   ├── voice/                    # Voice request service and validated IPC
 │   ├── terminal-runtime.ts       # Persistent shell process handling
 │   ├── file-runtime.ts           # Bounded file operations
 │   └── attachment-ipc.ts         # Document selection and text extraction
@@ -163,7 +174,11 @@ src/
 │   ├── chat-contracts.ts          # Chat schemas and event contracts
 │   ├── memory-contracts.ts        # Memory schemas and IPC contracts
 │   ├── provider-contracts.ts      # Provider schemas
+│   ├── voice-contracts.ts         # Voice schemas and IPC contracts
 │   └── tools-contracts.ts         # Tool runtime interfaces
+├── components/
+│   └── VoiceControls.tsx         # Microphone, continuous, and status UI
+├── voice/                        # Audio capture, VAD, TTS chunking, controller
 ├── preload.ts                    # contextBridge desktop API
 └── renderer.tsx                  # React application UI
 ```
@@ -238,6 +253,7 @@ npm run lint       # Run oxlint and formatting checks
 npm run lint:fix   # Apply lint fixes and formatting
 npm run test:memory # Test SQLite memory operations and tool permissions
 npm run test:speech # Test provider speech capabilities and adapters
+npm run test:voice # Test recording, VAD, TTS playback, interruption, and modes
 npm run test:mcp    # Test MCP discovery, permissions, storage, and lifecycle
 npm run test:google # Test Google OAuth storage and Streamable HTTP transport
 npm run package    # Package the app

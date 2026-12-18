@@ -25,6 +25,7 @@
     "test:permissions": "tsx --test tests/permission-mode.test.ts",
     "test:providers": "tsx --test tests/providers.test.ts",
     "test:speech": "tsx --test tests/speech.test.ts",
+    "test:voice": "tsx --test tests/voice.test.ts",
     "test:skills": "tsx --test tests/skills.test.ts",
     "test:mcp": "tsx --test tests/mcp.test.ts",
     "test:google": "tsx --test tests/google.test.ts",

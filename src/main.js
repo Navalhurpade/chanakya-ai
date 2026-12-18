@@ -16,7 +16,9 @@ import { McpStore } from './main/mcp-store';
 import { MemoryStore } from './main/memory-store';
 import { registerSkillsIpc } from './main/skills-ipc';
 import { SkillStore } from './main/skill-store';
-import { loadProviderForChat, registerProviderIpc } from './main/provider-ipc';
+import { loadProviderForChat, loadSpeechAdapterForProvider, registerProviderIpc } from './main/provider-ipc';
+import { createVoiceService } from './main/voice/voice-service';
+import { registerVoiceIpc } from './main/voice/voice-ipc';
 import { GoogleAuthService } from './main/google-auth-service';
 import { registerGoogleAuthIpc } from './main/google-auth-ipc';
 import { GmailSender } from './main/gmail-sender';
@@ -24,10 +26,7 @@ import { DriveAttachmentStore } from './main/drive-attachment-store';
 import { approveOnceElicitation } from './main/google-workspace-transport';
 import { registerEmailIpc } from './main/email-ipc';
 import { GoogleWorkspacePlugin } from './main/google-workspace-plugin';
-import {
-  loadSearchProviderForTool,
-  registerSearchProviderIpc,
-} from './main/search-provider-ipc';
+import { loadSearchProviderForTool, registerSearchProviderIpc } from './main/search-provider-ipc';
 import { DesktopTerminalRuntime } from './main/terminal-runtime';
 import { registerTerminalIpc } from './main/terminal-ipc';
 import { createDesktopToolRuntime } from './main/tool-runtime';
@@ -74,10 +73,7 @@ const openExternalLink = (rawUrl) => {
 };
 
 const createWindow = () => {
-  const indexPath = path.join(
-    __dirname,
-    `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`,
-  );
+  const indexPath = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`);
   const mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -93,10 +89,7 @@ const createWindow = () => {
     },
   });
   const publishMaximizeState = () => {
-    mainWindow.webContents.send(
-      windowChannels.maximizeChanged,
-      mainWindow.isMaximized(),
-    );
+    mainWindow.webContents.send(windowChannels.maximizeChanged, mainWindow.isMaximized());
   };
   mainWindow.on('maximize', publishMaximizeState);
   mainWindow.on('unmaximize', publishMaximizeState);
@@ -107,9 +100,7 @@ const createWindow = () => {
     if (input.type !== 'keyDown') return;
     const key = input.key.toLowerCase();
     const wantsDevTools =
-      key === 'f12' ||
-      (input.control && input.shift && key === 'i') ||
-      (input.meta && input.alt && key === 'i');
+      key === 'f12' || (input.control && input.shift && key === 'i') || (input.meta && input.alt && key === 'i');
     if (!wantsDevTools) return;
     event.preventDefault();
     if (mainWindow.webContents.isDevToolsOpened()) {
@@ -127,8 +118,7 @@ const createWindow = () => {
   });
   mainWindow.webContents.on('will-navigate', (event, destination) => {
     const allowed = MAIN_WINDOW_VITE_DEV_SERVER_URL
-      ? new URL(destination).origin ===
-        new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
+      ? new URL(destination).origin === new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
       : destination === pathToFileURL(indexPath).href;
     if (allowed) return;
     event.preventDefault();
@@ -148,27 +138,17 @@ const createWindow = () => {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const isTrustedRendererSender = (senderId) => {
-    const window = BrowserWindow.getAllWindows().find(
-      (candidate) => candidate.webContents.id === senderId,
-    );
+    const window = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.id === senderId);
     if (!window) return false;
     const currentUrl = window.webContents.getURL();
     if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
       try {
-        return (
-          new URL(currentUrl).origin ===
-          new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin
-        );
+        return new URL(currentUrl).origin === new URL(MAIN_WINDOW_VITE_DEV_SERVER_URL).origin;
       } catch {
         return false;
       }
     }
-    return (
-      currentUrl ===
-      pathToFileURL(
-        path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-      ).href
-    );
+    return currentUrl === pathToFileURL(path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`)).href;
   };
   const getTrustedWindow = (event) => {
     if (!isTrustedRendererSender(event.sender.id)) {
@@ -189,22 +169,15 @@ app.whenReady().then(async () => {
     else window.maximize();
     return window.isMaximized();
   });
-  ipcMain.handle(windowChannels.isMaximized, (event) =>
-    getTrustedWindow(event).isMaximized(),
-  );
+  ipcMain.handle(windowChannels.isMaximized, (event) => getTrustedWindow(event).isMaximized());
   ipcMain.handle(windowChannels.close, (event) => {
     getTrustedWindow(event).close();
   });
   let memoryStore;
   try {
-    memoryStore = new MemoryStore(
-      path.join(app.getPath('userData'), 'memories.sqlite'),
-    );
+    memoryStore = new MemoryStore(path.join(app.getPath('userData'), 'memories.sqlite'));
   } catch (error) {
-    dialog.showErrorBox(
-      'Memory database could not be opened',
-      error instanceof Error ? error.message : String(error),
-    );
+    dialog.showErrorBox('Memory database could not be opened', error instanceof Error ? error.message : String(error));
     app.quit();
     return;
   }
@@ -216,58 +189,35 @@ app.whenReady().then(async () => {
 
   const terminalRuntime = new DesktopTerminalRuntime();
   const mcpStore = new McpStore(app.getPath('userData'));
-  const mcpClientManager = new McpClientManager(
-    undefined,
-    undefined,
-    mcpStore,
-    {
-      getAccessToken: (service) =>
-        googleAuthService.getWorkspaceAccessToken(service),
-      refreshAccessToken: (service) =>
-        googleAuthService.refreshWorkspaceAccessToken(service),
-      requestElicitation: async (request) => approveOnceElicitation(request),
-    },
-  );
+  const mcpClientManager = new McpClientManager(undefined, undefined, mcpStore, {
+    getAccessToken: (service) => googleAuthService.getWorkspaceAccessToken(service),
+    refreshAccessToken: (service) => googleAuthService.refreshWorkspaceAccessToken(service),
+    requestElicitation: async (request) => approveOnceElicitation(request),
+  });
   await mcpClientManager.initialize();
 
-  const googleWorkspacePlugin = new GoogleWorkspacePlugin(
-    mcpClientManager,
-    googleAuthService,
-  );
+  const googleWorkspacePlugin = new GoogleWorkspacePlugin(mcpClientManager, googleAuthService);
   await googleWorkspacePlugin.initialize();
   const mcpRegistry = new McpRegistryClient();
   const mcpLookup = new McpServerLookupService(mcpRegistry, mcpClientManager);
-  const mcpInstaller = new McpMarketplaceInstaller(
-    app.getPath('userData'),
-    mcpRegistry,
-    mcpClientManager,
-  );
+  const mcpInstaller = new McpMarketplaceInstaller(app.getPath('userData'), mcpRegistry, mcpClientManager);
 
   // Automatically connect enabled servers at application startup. This runs in
   // the background so it does not block window creation. Opening Settings only
   // lists servers and does not start any server process.
   void (async () => {
-    for (const server of mcpClientManager
-      .listServers()
-      .filter((record) => record.enabled)) {
+    for (const server of mcpClientManager.listServers().filter((record) => record.enabled)) {
       await mcpClientManager.connectServer(server.id).catch((error) => {
-        console.error(
-          `Failed to auto-connect MCP server "${server.name}":`,
-          error,
-        );
+        console.error(`Failed to auto-connect MCP server "${server.name}":`, error);
       });
     }
   })();
 
   const skillStore = new SkillStore(
-    app.isPackaged
-      ? path.join(process.resourcesPath, 'skills')
-      : path.join(app.getAppPath(), 'skills'),
+    app.isPackaged ? path.join(process.resourcesPath, 'skills') : path.join(app.getAppPath(), 'skills'),
     app.getPath('userData'),
   );
-  const driveAttachmentStore = new DriveAttachmentStore(
-    path.join(app.getPath('temp'), 'chanakya-email-attachments'),
-  );
+  const driveAttachmentStore = new DriveAttachmentStore(path.join(app.getPath('temp'), 'chanakya-email-attachments'));
   const gmailSender = new GmailSender({
     getAccessToken: () => googleAuthService.getWorkspaceAccessToken('gmail'),
     onUnauthorized: () => googleAuthService.refreshWorkspaceAccessToken('gmail'),
@@ -291,11 +241,12 @@ app.whenReady().then(async () => {
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
-  registerGoogleAuthIpc(
-    googleAuthService,
-    googleWorkspacePlugin,
-    isTrustedRendererSender,
-  );
+  const voiceService = createVoiceService({
+    loadTranscriber: (providerId) => loadSpeechAdapterForProvider(providerId, 'speech-to-text'),
+    loadSynthesizer: (providerId) => loadSpeechAdapterForProvider(providerId, 'text-to-speech'),
+  });
+  registerVoiceIpc(voiceService, isTrustedRendererSender);
+  registerGoogleAuthIpc(googleAuthService, googleWorkspacePlugin, isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
   registerMemoryIpc(memoryStore, isTrustedRendererSender);
   registerSkillsIpc(skillStore, isTrustedRendererSender);
@@ -312,6 +263,7 @@ app.whenReady().then(async () => {
     if (shuttingDown) return;
     event.preventDefault();
     shuttingDown = true;
+    voiceService.cancelAll();
     googleWorkspacePlugin.dispose();
     googleAuthService.dispose();
     void mcpClientManager.dispose().then(

@@ -30,6 +30,15 @@ import {
 } from './shared/chat-contracts';
 import type { DesktopApi } from './shared/desktop-api';
 import {
+  voiceCancelInputSchema,
+  voiceCancelResultSchema,
+  voiceChannels,
+  voiceSynthesizeInputSchema,
+  voiceSynthesizeResultSchema,
+  voiceTranscribeInputSchema,
+  voiceTranscribeResultSchema,
+} from './shared/voice-contracts';
+import {
   emailChannels,
   sendEmailInputSchema,
   sendEmailResultSchema,
@@ -175,6 +184,31 @@ const api: DesktopApi = {
         listener(agentEventSchema.parse(rawEvent));
       ipcRenderer.on(chatChannels.event, handler);
       return () => ipcRenderer.removeListener(chatChannels.event, handler);
+    },
+  },
+  voice: {
+    transcribe: async (input) =>
+      voiceTranscribeResultSchema.parse(
+        await ipcRenderer.invoke(
+          voiceChannels.transcribe,
+          voiceTranscribeInputSchema.parse(input),
+        ),
+      ),
+    synthesize: async (input) =>
+      voiceSynthesizeResultSchema.parse(
+        await ipcRenderer.invoke(
+          voiceChannels.synthesize,
+          voiceSynthesizeInputSchema.parse(input),
+        ),
+      ),
+    cancel: async (requestId) => {
+      const result = voiceCancelResultSchema.parse(
+        await ipcRenderer.invoke(
+          voiceChannels.cancel,
+          voiceCancelInputSchema.parse({ requestId }),
+        ),
+      );
+      return result.cancelled;
     },
   },
   email: {

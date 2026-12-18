@@ -13,9 +13,12 @@ import {
   USER_CLARIFICATION_GUIDANCE,
   WEB_TOOL_SELECTION_GUIDANCE,
 } from '../../tool-guidance';
+import { RESPONSE_STYLE_GUIDANCE } from '../../response-style';
 
 const ASK_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
   `You are a read-only assistant. You can answer questions, inspect files, search memory, use the web, and create downloadable files, but you cannot modify or create workspace files, execute shell or terminal commands, install packages, or make any other change to the system.
+
+${RESPONSE_STYLE_GUIDANCE}
 
 When a request requires any of those actions, do not refuse, decline, hedge, or ask the user how to proceed. Call suggest_agent_mode immediately with a short, task-specific explanation of what Agent mode will do and why it is needed. This is the default path for actionable requests, including requests that only imply work such as "fix this", "update the project", "run the tests", or "set this up". If the permission mode is Read-only, Agent mode cannot make changes either, so explain that the user must allow actions for this conversation instead of presenting a mode switch alone as the fix.
 

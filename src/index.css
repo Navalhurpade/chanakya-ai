@@ -6012,3 +6012,196 @@ textarea:focus-visible {
 .provider-speech-row .speech-test-result {
   flex-basis: 100%;
 }
+.voice-mic-button {
+  position: relative;
+}
+.voice-mic-button.recording {
+  color: #ff8a80;
+  background: rgba(255, 109, 99, 0.14);
+}
+.voice-recording-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff6d63;
+  animation: voice-recording-pulse 1s ease-in-out infinite;
+}
+.voice-session-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(218, 239, 226, 0.12);
+  border-radius: 10px;
+  background: rgba(17, 22, 19, 0.86);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  font-size: 10px;
+}
+.voice-session-status {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 180px;
+  align-items: center;
+  gap: 8px;
+}
+.voice-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #66736b;
+}
+.voice-session-bar.state-listening .voice-status-dot {
+  background: #58d69b;
+  box-shadow: 0 0 0 4px rgba(40, 215, 141, 0.12);
+}
+.voice-session-bar.state-recording .voice-status-dot {
+  background: #ff6d63;
+  box-shadow: 0 0 0 4px rgba(255, 109, 99, 0.13);
+  animation: voice-recording-pulse 1s ease-in-out infinite;
+}
+.voice-session-bar.state-transcribing .voice-status-dot {
+  background: #e5b86a;
+  box-shadow: 0 0 0 4px rgba(229, 184, 106, 0.12);
+}
+.voice-session-bar.state-thinking .voice-status-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.voice-session-bar.state-speaking .voice-status-dot {
+  background: #7cc8ff;
+  box-shadow: 0 0 0 4px rgba(124, 200, 255, 0.13);
+}
+.voice-session-bar.state-error .voice-status-dot {
+  background: #e07b72;
+  box-shadow: 0 0 0 4px rgba(224, 123, 114, 0.13);
+}
+.voice-session-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.voice-session-copy strong {
+  color: #e3ece5;
+  font-size: 10px;
+  font-weight: 600;
+}
+.voice-session-copy span {
+  color: #7f8c83;
+  font-size: 9px;
+  line-height: 1.35;
+}
+.voice-session-bar.state-error .voice-session-copy span {
+  color: #e3aaa3;
+}
+.voice-waveform {
+  display: flex;
+  height: 24px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+}
+.voice-waveform span {
+  display: block;
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: #58655d;
+  transition: height 0.12s ease;
+}
+.voice-waveform.active span {
+  background: var(--accent);
+}
+.voice-session-bar.state-recording .voice-waveform.active span {
+  background: #ff8a80;
+}
+.voice-session-bar.state-speaking .voice-waveform.active span {
+  height: 12px;
+  background: #7cc8ff;
+  animation: voice-wave-pulse 0.9s ease-in-out infinite;
+  animation-delay: var(--voice-bar-delay, 0ms);
+}
+.voice-transcript-preview {
+  min-width: 0;
+  flex: 1 1 140px;
+  overflow: hidden;
+  color: #aebcb2;
+  font-size: 9px;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.voice-action-button {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: #cbd6ce;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 9px;
+  cursor: pointer;
+}
+.voice-action-button:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+.voice-action-button.stop {
+  border-color: rgba(207, 89, 98, 0.35);
+  color: #f0b3ad;
+  background: rgba(207, 89, 98, 0.08);
+}
+.voice-action-button.stop:hover {
+  background: rgba(207, 89, 98, 0.16);
+}
+@keyframes voice-recording-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes voice-wave-pulse {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 16px;
+  }
+}
+[data-theme='light'] .voice-session-bar {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.06);
+}
+[data-theme='light'] .voice-session-copy strong {
+  color: #1f2924;
+}
+[data-theme='light'] .voice-session-copy span {
+  color: #66736b;
+}
+[data-theme='light'] .voice-transcript-preview {
+  color: #4d5b53;
+}
+[data-theme='light'] .voice-action-button {
+  color: #34423a;
+  background: rgba(0, 0, 0, 0.02);
+}
+[data-theme='light'] .voice-mic-button.recording {
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.1);
+}

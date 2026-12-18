@@ -8,12 +8,15 @@ import {
   getPermissionModeGuidance,
   getWebToolAvailabilityGuidance,
 } from '../../tool-guidance';
+import { RESPONSE_STYLE_GUIDANCE } from '../../response-style';
 import { generateModelResponse } from '../../engine';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { type ModelMessage } from 'ai';
 
 const AGENT_SYSTEM_PROMPT = (options: GenerateResponseOptions) =>
   `You are an autonomous agent with full capabilities. Dynamically decide how to best satisfy the user's request.
+
+${RESPONSE_STYLE_GUIDANCE}
 
 You can:
 - Answer immediately if sufficient information is available
