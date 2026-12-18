@@ -14,6 +14,16 @@ export function useVoiceSnapshot(controller: VoiceController): VoiceSnapshot {
   );
 }
 
+export function useReplayingMessageId(
+  controller: VoiceController,
+): string | null {
+  return useSyncExternalStore(
+    controller.subscribe,
+    () => controller.getSnapshot().replayingMessageId,
+    () => controller.getSnapshot().replayingMessageId,
+  );
+}
+
 function voiceStateLabel(state: VoiceState): string {
   switch (state) {
     case 'listening':

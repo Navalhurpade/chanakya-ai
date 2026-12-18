@@ -10,7 +10,11 @@ import {
   type ContinuousListener,
   type ContinuousListenerCallbacks,
 } from './continuous-listener';
-import { createSpeechChunker, type SpeechChunker } from './speech-text';
+import {
+  createSpeechChunker,
+  splitSpeechChunks,
+  type SpeechChunker,
+} from './speech-text';
 import {
   createSpeechPlaybackQueue,
   type SpeechAudio,
@@ -34,6 +38,7 @@ export type VoiceSnapshot = {
   transcript: string;
   audioLevel: number;
   continuous: boolean;
+  replayingMessageId: string | null;
 };
 
 export type VoiceControllerDeps = {
@@ -81,6 +86,11 @@ export type VoiceController = {
   appendAssistantDelta(delta: string): void;
   flushAssistantSpeech(): void;
   finishAssistantResponse(reason: AssistantResponseFinishReason): void;
+  replayAssistantResponse(options: {
+    providerId: string;
+    text: string;
+    messageId?: string;
+  }): void;
   dispose(): void;
 };
 
@@ -120,6 +130,7 @@ export function createVoiceController(
     transcript: '',
     audioLevel: 0,
     continuous: false,
+    replayingMessageId: null,
   };
 
   let disposed = false;
@@ -145,7 +156,8 @@ export function createVoiceController(
       next.error === snapshot.error &&
       next.transcript === snapshot.transcript &&
       next.audioLevel === snapshot.audioLevel &&
-      next.continuous === snapshot.continuous
+      next.continuous === snapshot.continuous &&
+      next.replayingMessageId === snapshot.replayingMessageId
     ) {
       return;
     }
@@ -155,6 +167,10 @@ export function createVoiceController(
 
   function setVoiceState(state: VoiceState, error: string | null = null) {
     update({ state, error });
+  }
+
+  function setReplayingMessageId(messageId: string | null) {
+    update({ replayingMessageId: messageId });
   }
 
   function pauseContinuousCapture() {
@@ -216,6 +232,9 @@ export function createVoiceController(
   function completeSpeechCycle() {
     responseSpeak = false;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     if (disposed) return;
     if (snapshot.continuous) {
       if (snapshot.state === 'error') return;
@@ -257,6 +276,9 @@ export function createVoiceController(
       responseInProgress = false;
       responseSpeak = false;
       speechChunker.reset();
+      if (snapshot.replayingMessageId !== null) {
+        setReplayingMessageId(null);
+      }
       const message = `Voice playback failed: ${error.message}`;
       if (snapshot.continuous) {
         failContinuous(message);
@@ -513,6 +535,9 @@ export function createVoiceController(
     responseInProgress = false;
     responseSpeak = false;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     speechQueue.cancelAll();
 
     let listener: ContinuousListener;
@@ -590,6 +615,9 @@ export function createVoiceController(
     responseInProgress = false;
     responseSpeak = false;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     speechQueue.cancelAll();
     cancelActiveTranscription();
 
@@ -660,6 +688,9 @@ export function createVoiceController(
     responseInProgress = false;
     responseSpeak = false;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     speechQueue.cancelAll();
     cancelActiveTranscription();
 
@@ -704,6 +735,9 @@ export function createVoiceController(
     responseSpeak = options.speak;
     responseProviderId = options.providerId;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     speechQueue.cancelAll();
     if (snapshot.continuous) {
       pauseContinuousCapture();
@@ -762,6 +796,9 @@ export function createVoiceController(
       snapshot.state === 'speaking';
     responseSpeak = false;
     speechChunker.reset();
+    if (snapshot.replayingMessageId !== null) {
+      setReplayingMessageId(null);
+    }
     speechQueue.cancelAll();
     if (reason === 'error') {
       if (!voiceResponseActive) return;
@@ -784,6 +821,39 @@ export function createVoiceController(
       }
     } else if (snapshot.state === 'thinking' || snapshot.state === 'speaking') {
       update({ state: 'idle', error: null, audioLevel: 0 });
+    }
+  }
+
+  function replayAssistantResponse(options: {
+    providerId: string;
+    text: string;
+    messageId?: string;
+  }) {
+    if (disposed || responseInProgress) return;
+    if (snapshot.state === 'recording' || snapshot.state === 'transcribing') {
+      return;
+    }
+    const providerId = options.providerId.trim();
+    if (!providerId) return;
+    const chunks = splitSpeechChunks(options.text);
+    if (chunks.length === 0) return;
+
+    responseInProgress = false;
+    responseSpeak = true;
+    responseProviderId = providerId;
+    speechChunker.reset();
+    if (snapshot.continuous) {
+      pauseContinuousCapture();
+    }
+    speechQueue.cancelAll();
+    update({
+      state: 'thinking',
+      error: null,
+      audioLevel: 0,
+      replayingMessageId: options.messageId ?? null,
+    });
+    for (const chunk of chunks) {
+      speechQueue.enqueue(chunk, providerId);
     }
   }
 
@@ -845,6 +915,7 @@ export function createVoiceController(
     appendAssistantDelta,
     flushAssistantSpeech,
     finishAssistantResponse,
+    replayAssistantResponse,
 
     dispose() {
       if (disposed) return;
@@ -853,6 +924,9 @@ export function createVoiceController(
       responseInProgress = false;
       responseSpeak = false;
       speechChunker.reset();
+      if (snapshot.replayingMessageId !== null) {
+        setReplayingMessageId(null);
+      }
       speechQueue.cancelAll();
       cancelActiveTranscription();
       const recorder = activeRecorder;

@@ -223,6 +223,13 @@ export async function generateModelResponse(
     model: getLanguageModel(provider),
     system: [systemPrompt, toolGroupCatalogue, conversationContext].filter(Boolean).join('\n\n'),
     messages: promptMessages,
+    ...(provider.kind !== 'google' && provider.kind !== 'anthropic'
+      ? {
+          headers: {
+            'x-opencode-session': options.conversationId,
+          },
+        }
+      : {}),
     abortSignal: options.signal,
     tools,
     stopWhen: stepCountIs(25),

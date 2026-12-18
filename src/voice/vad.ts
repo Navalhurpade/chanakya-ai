@@ -24,7 +24,7 @@ export type EnergyVad = {
 
 const DEFAULT_THRESHOLD = 0.02;
 const DEFAULT_SPEECH_START_MS = 100;
-const DEFAULT_SPEECH_END_MS = 400;
+const DEFAULT_SPEECH_END_MS = 1_000;
 const DEFAULT_MIN_SPEECH_MS = 160;
 
 export function createEnergyVad(options: EnergyVadOptions = {}): EnergyVad {

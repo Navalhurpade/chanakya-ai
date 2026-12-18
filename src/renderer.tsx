@@ -29,6 +29,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Volume2,
   X,
   Zap,
   Terminal,
@@ -101,6 +102,7 @@ import { EmailCard } from './components/EmailCards';
 import { deriveEmailCardState } from './components/email-card-state';
 import { generatedFileInputSchema, type GeneratedFileInput } from './shared/generated-file-contracts';
 import {
+  useReplayingMessageId,
   VoiceContinuousButton,
   VoicePushToTalkButton,
   VoiceSpeakToggle,
@@ -434,6 +436,10 @@ function App() {
       }
     },
   });
+
+  const replayingMessageId = useReplayingMessageId(voiceController);
+  const replayProviderId = activeConversation?.providerId ?? selectedProviderId;
+  const canReplayResponses = ttsAvailable && Boolean(replayProviderId);
 
   const searchProviderReady = Boolean(searchProviderSettings.enabled && searchProviderSettings.url);
   const visibleConversations = useMemo(
@@ -914,6 +920,22 @@ function App() {
     });
   }
 
+  function replayAssistantResponse(messageId: string, content: string) {
+    if (replayingMessageId === messageId) {
+      void voiceController.interrupt();
+      return;
+    }
+    if (!replayProviderId) {
+      setToast('Choose an enabled provider with text-to-speech to replay responses.');
+      return;
+    }
+    voiceController.replayAssistantResponse({
+      providerId: replayProviderId,
+      text: content,
+      messageId,
+    });
+  }
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if ((!input.trim() && attachedFiles.length === 0) || activeRunRef.current) return;
@@ -1330,8 +1352,13 @@ function App() {
                 <Message
                   key={message.id ?? `${activeId}-${index}`}
                   message={message}
+                  messageId={message.id ?? `${activeId}-${index}`}
                   conversationId={activeConversation?.id ?? ''}
                   onOpenSettings={showSettings}
+                  onReplayResponse={replayAssistantResponse}
+                  canReplayResponse={canReplayResponses}
+                  replayDisabled={activeRun !== null}
+                  replayingMessageId={replayingMessageId}
                   approval={
                     pendingApproval?.source === 'chat' && pendingApproval.request.assistantMessageId === message.id
                       ? pendingApproval
@@ -2032,8 +2059,13 @@ function formatElapsedDuration(seconds: number): string {
 
 function Message({
   message,
+  messageId,
   conversationId,
   onOpenSettings,
+  onReplayResponse,
+  canReplayResponse,
+  replayDisabled,
+  replayingMessageId,
   approval,
   onApprovalDecision,
   userQuestion,
@@ -2045,8 +2077,13 @@ function Message({
   onAgentModeSuggestionDecision,
 }: {
   message: ChatMessage;
+  messageId: string;
   conversationId: string;
   onOpenSettings: () => void;
+  onReplayResponse: (messageId: string, content: string) => void;
+  canReplayResponse: boolean;
+  replayDisabled: boolean;
+  replayingMessageId: string | null;
   approval?: PendingApproval;
   onApprovalDecision: (decision: 'approve' | 'deny') => void;
   userQuestion?: UserQuestionRequest;
@@ -2061,6 +2098,7 @@ function Message({
   const hasActiveReasoning = message.reasoningSegments?.some((segment) => segment.status === 'thinking') ?? false;
   const hasRunningTool = message.toolActivities?.some((activity) => activity.status === 'running' || activity.status === 'awaiting-approval') ?? false;
   const isWorking = message.status === 'streaming' && !hasActiveReasoning && !hasRunningTool;
+  const replaying = replayingMessageId === messageId;
   const agentModeSuggestion = getAgentModeSuggestionMessage(userQuestion, message.toolActivities);
   useEffect(() => {
     if (!hasActiveReasoning) return;
@@ -2172,6 +2210,29 @@ function Message({
           ) : (
             <MarkdownContent content={message.content} className="assistant-text" />
           ))}
+        {message.content && message.status !== 'streaming' && (
+          <div className="message-actions">
+            <button
+              type="button"
+              className={`message-replay-button${replaying ? ' active' : ''}`}
+              aria-label={replaying ? 'Stop replaying response' : 'Play response aloud'}
+              aria-pressed={replaying}
+              title={
+                !canReplayResponse
+                  ? 'Enable text-to-speech in Settings → Voice or provider settings to replay responses.'
+                  : replayDisabled
+                    ? 'Wait for the current response to finish'
+                    : replaying
+                      ? 'Stop replaying response'
+                      : 'Play response aloud'
+              }
+              disabled={!canReplayResponse || replayDisabled}
+              onClick={() => onReplayResponse(messageId, message.content)}
+            >
+              <Volume2 size={13} />
+            </button>
+          </div>
+        )}
         {message.toolActivities?.map((activity) => {
           const file = getGeneratedFile(activity);
           if (file) return <GeneratedFileCard key={activity.toolCallId} file={file} />;
