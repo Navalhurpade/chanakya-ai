@@ -27,6 +27,14 @@ Configure and switch between:
 
 Provider credentials and custom headers are stored in Electron's encrypted OS-backed user data directory. API keys and headers are not exposed to the renderer settings view.
 
+Optional speech capabilities are configured separately per provider and never assumed from an OpenAI-compatible chat configuration:
+
+- **Chat completions** use the provider's existing model and endpoint.
+- **Speech-to-text** can be enabled independently with its own model identifier, optional `/audio/transcriptions`-style endpoint override, and request parameters.
+- **Text-to-speech** can be enabled independently with its own model identifier, optional `/audio/speech`-style endpoint override, and request parameters.
+
+By default speech capabilities reuse the provider's base URL, API key, and custom headers. Each provider card and provider form can test speech-to-text and text-to-speech independently; unavailable capabilities explain the failure instead of falling back to the chat endpoint. The speech implementation is hidden behind reusable main-process adapters so local speech backends can be added later. Offline speech and a speech-provider marketplace are not included.
+
 ### Google Sign-In and Google Workspace
 
 - **Google Sign-In** uses the system browser with a localhost loopback redirect, PKCE, and a cryptographically random state value. The account name, email address, and profile picture are shown in **Settings → Google account**.
@@ -143,6 +151,7 @@ src/
 │   ├── memory-ipc.ts             # Validated memory management IPC
 │   ├── memory-store.ts           # SQLite schema, FTS5, and memory operations
 │   ├── provider-ipc.ts           # Provider settings and encrypted storage
+│   ├── speech/                   # Reusable speech capability adapters
 │   ├── terminal-runtime.ts       # Persistent shell process handling
 │   ├── file-runtime.ts           # Bounded file operations
 │   └── attachment-ipc.ts         # Document selection and text extraction
@@ -228,6 +237,7 @@ npm run typecheck  # Run the TypeScript compiler without emitting files
 npm run lint       # Run oxlint and formatting checks
 npm run lint:fix   # Apply lint fixes and formatting
 npm run test:memory # Test SQLite memory operations and tool permissions
+npm run test:speech # Test provider speech capabilities and adapters
 npm run test:mcp    # Test MCP discovery, permissions, storage, and lifecycle
 npm run test:google # Test Google OAuth storage and Streamable HTTP transport
 npm run package    # Package the app

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   ipcChannels,
+  defaultProviderCapabilities,
   listProviderModelsInputSchema,
   providerIdInputSchema,
   providerModelsResultSchema,
@@ -11,10 +12,20 @@ import {
   saveProviderInputSchema,
   selectProviderInputSchema,
   setProviderEnabledInputSchema,
+  speechConnectionTestResultSchema,
   storedProviderSettingsSchema,
+  testSpeechCapabilityInputSchema,
+  type AudioCapabilityConfig,
+  type ProviderCapabilities,
   type ProviderSettings,
+  type SpeechCapabilityKey,
 } from '../shared/provider-contracts';
 import { fetchProviderModels } from './provider-models';
+import {
+  createProviderSpeechAdapter,
+  getProviderAudioCapability,
+  testSpeechConnection,
+} from './speech';
 import { validateHttpEndpoint } from './url-validation';
 
 const storageFile = () => path.join(app.getPath('userData'), 'providers.dat');
@@ -47,6 +58,27 @@ export async function loadProviderForChat(providerId: string) {
     throw new Error('The selected provider does not have an API key.');
   }
   return provider;
+}
+
+export async function loadSpeechAdapterForProvider(
+  providerId: string,
+  capability: SpeechCapabilityKey,
+) {
+  const settings = await loadStoredSettings();
+  const provider = settings.providers.find((item) => item.id === providerId);
+  if (!provider || !provider.enabled) {
+    throw new Error('The selected provider is unavailable or disabled.');
+  }
+  if (provider.kind !== 'custom' && !provider.apiKey) {
+    throw new Error('The selected provider does not have an API key.');
+  }
+  const audioCapability = getProviderAudioCapability(provider, capability);
+  if (!audioCapability.enabled) {
+    throw new Error(
+      `${capability === 'speech-to-text' ? 'Speech-to-text' : 'Text-to-speech'} is not enabled for ${provider.name}. Configure it in the provider settings; chat completions will not be used for speech.`,
+    );
+  }
+  return createProviderSpeechAdapter(provider, capability);
 }
 
 async function assertEncryptionAvailable() {
@@ -114,6 +146,48 @@ function toPublicSettings(
     selectedProviderId: settings.selectedProviderId,
   };
   return providerSettingsSchema.parse(result);
+}
+
+function normalizeAudioCapability(
+  capability: AudioCapabilityConfig,
+  allowPrivateNetwork: boolean,
+  endpointName: string,
+): AudioCapabilityConfig {
+  const endpoint = capability.endpoint?.trim();
+  return {
+    enabled: capability.enabled,
+    model: capability.model.trim(),
+    ...(endpoint
+      ? {
+          endpoint: validateHttpEndpoint(
+            endpoint,
+            allowPrivateNetwork,
+            endpointName,
+            false,
+          ),
+        }
+      : {}),
+    parameters: capability.parameters,
+  };
+}
+
+function normalizeProviderCapabilities(
+  capabilities: ProviderCapabilities,
+  allowPrivateNetwork: boolean,
+): ProviderCapabilities {
+  return {
+    chat: capabilities.chat,
+    speechToText: normalizeAudioCapability(
+      capabilities.speechToText,
+      allowPrivateNetwork,
+      'speech-to-text endpoint',
+    ),
+    textToSpeech: normalizeAudioCapability(
+      capabilities.textToSpeech,
+      allowPrivateNetwork,
+      'text-to-speech endpoint',
+    ),
+  };
 }
 
 function validateCustomHeaders(headers: Record<string, string> | undefined) {
@@ -220,6 +294,16 @@ export function registerProviderIpc(
       const customHeaders = input.customHeaders
         ? validateCustomHeaders(input.customHeaders)
         : (existing?.customHeaders ?? {});
+      const capabilities = input.capabilities
+        ? normalizeProviderCapabilities(
+            input.capabilities,
+            input.allowPrivateNetwork,
+          )
+        : (existing?.capabilities ??
+          normalizeProviderCapabilities(
+            defaultProviderCapabilities(),
+            input.allowPrivateNetwork,
+          ));
 
       const provider = {
         id: existing?.id ?? crypto.randomUUID(),
@@ -232,6 +316,7 @@ export function registerProviderIpc(
         allowPrivateNetwork: input.allowPrivateNetwork,
         customHeaders,
         models: existing?.models ?? [],
+        capabilities,
       };
       savedProviderId = provider.id;
       shouldRefreshModels =
@@ -330,14 +415,84 @@ export function registerProviderIpc(
     },
   );
 
+  ipcMain.handle(ipcChannels.listModels, async (event, rawInput: unknown) => {
+    assertTrustedSender(event, isTrustedSender);
+    const input = listProviderModelsInputSchema.parse(rawInput);
+    const current = input.providerId ? await loadStoredSettings() : undefined;
+    const existing = input.providerId
+      ? current?.providers.find((provider) => provider.id === input.providerId)
+      : undefined;
+    if (input.providerId && !existing) {
+      throw new Error('That provider configuration no longer exists.');
+    }
+
+    const sameKind = existing?.kind === input.kind;
+    const apiKey =
+      input.apiKey?.trim() || (sameKind ? existing?.apiKey : '') || '';
+    if (input.kind !== 'custom' && !apiKey) {
+      throw new Error('An API key is required to load models.');
+    }
+    const baseUrl =
+      input.kind === 'custom'
+        ? validateHttpEndpoint(
+            input.baseUrl ?? (sameKind ? existing?.baseUrl : undefined),
+            input.allowPrivateNetwork,
+            'custom provider',
+          )
+        : undefined;
+    const customHeaders = input.customHeaders
+      ? validateCustomHeaders(input.customHeaders)
+      : ((sameKind ? existing?.customHeaders : undefined) ?? {});
+
+    const models = await fetchProviderModels({
+      kind: input.kind,
+      name: existing?.name ?? input.kind,
+      ...(baseUrl ? { baseUrl } : {}),
+      apiKey,
+      customHeaders,
+    });
+
+    if (existing) {
+      await queueSettingsUpdate((settings) => ({
+        ...settings,
+        providers: settings.providers.map((provider) =>
+          provider.id === existing.id ? { ...provider, models } : provider,
+        ),
+      }));
+    }
+
+    return providerModelsResultSchema.parse({ models });
+  });
+
   ipcMain.handle(
-    ipcChannels.listModels,
+    ipcChannels.testSpeechCapability,
     async (event, rawInput: unknown) => {
       assertTrustedSender(event, isTrustedSender);
-      const input = listProviderModelsInputSchema.parse(rawInput);
+      const input = testSpeechCapabilityInputSchema.parse(rawInput);
+      const label =
+        input.capability === 'speech-to-text'
+          ? 'Speech-to-text'
+          : 'Text-to-speech';
+      if (!input.enabled) {
+        return speechConnectionTestResultSchema.parse({
+          capability: input.capability,
+          ok: false,
+          message: `${label} is not enabled for this provider. Enable it in the provider settings; chat completions will not be used for speech.`,
+        });
+      }
+      if (!input.model.trim()) {
+        return speechConnectionTestResultSchema.parse({
+          capability: input.capability,
+          ok: false,
+          message: `${label} is enabled, but no model identifier is configured.`,
+        });
+      }
+
       const current = input.providerId ? await loadStoredSettings() : undefined;
       const existing = input.providerId
-        ? current?.providers.find((provider) => provider.id === input.providerId)
+        ? current?.providers.find(
+            (provider) => provider.id === input.providerId,
+          )
         : undefined;
       if (input.providerId && !existing) {
         throw new Error('That provider configuration no longer exists.');
@@ -347,7 +502,9 @@ export function registerProviderIpc(
       const apiKey =
         input.apiKey?.trim() || (sameKind ? existing?.apiKey : '') || '';
       if (input.kind !== 'custom' && !apiKey) {
-        throw new Error('An API key is required to load models.');
+        throw new Error(
+          'An API key is required to test this speech capability.',
+        );
       }
       const baseUrl =
         input.kind === 'custom'
@@ -359,26 +516,29 @@ export function registerProviderIpc(
           : undefined;
       const customHeaders = input.customHeaders
         ? validateCustomHeaders(input.customHeaders)
-        : (sameKind ? existing?.customHeaders : undefined) ?? {};
+        : ((sameKind ? existing?.customHeaders : undefined) ?? {});
+      const endpoint = input.endpoint?.trim()
+        ? validateHttpEndpoint(
+            input.endpoint.trim(),
+            input.allowPrivateNetwork,
+            `${label.toLowerCase()} endpoint`,
+            false,
+          )
+        : undefined;
 
-      const models = await fetchProviderModels({
+      const result = await testSpeechConnection({
+        capability: input.capability,
+        providerName: existing?.name ?? input.kind,
         kind: input.kind,
-        name: existing?.name ?? input.kind,
-        ...(baseUrl ? { baseUrl } : {}),
+        baseUrl,
         apiKey,
         customHeaders,
+        enabled: input.enabled,
+        model: input.model.trim(),
+        endpoint,
+        parameters: input.parameters,
       });
-
-      if (existing) {
-        await queueSettingsUpdate((settings) => ({
-          ...settings,
-          providers: settings.providers.map((provider) =>
-            provider.id === existing.id ? { ...provider, models } : provider,
-          ),
-        }));
-      }
-
-      return providerModelsResultSchema.parse({ models });
+      return speechConnectionTestResultSchema.parse(result);
     },
   );
 }

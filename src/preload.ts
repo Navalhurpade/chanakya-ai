@@ -9,6 +9,8 @@ import {
   saveProviderInputSchema,
   selectProviderInputSchema,
   setProviderEnabledInputSchema,
+  speechConnectionTestResultSchema,
+  testSpeechCapabilityInputSchema,
 } from './shared/provider-contracts';
 import {
   saveSearchProviderInputSchema,
@@ -222,6 +224,13 @@ const api: DesktopApi = {
         await ipcRenderer.invoke(
           ipcChannels.listModels,
           listProviderModelsInputSchema.parse(input),
+        ),
+      ),
+    testSpeechCapability: async (input) =>
+      speechConnectionTestResultSchema.parse(
+        await ipcRenderer.invoke(
+          ipcChannels.testSpeechCapability,
+          testSpeechCapabilityInputSchema.parse(input),
         ),
       ),
   },

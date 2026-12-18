@@ -3,6 +3,8 @@ import type {
   ProviderModelsResult,
   ProviderSettings,
   SaveProviderInput,
+  SpeechConnectionTestResult,
+  TestSpeechCapabilityInput,
 } from './provider-contracts';
 import type {
   SaveSearchProviderInput,
@@ -89,6 +91,9 @@ export type DesktopApi = {
     listModels: (
       input: ListProviderModelsInput,
     ) => Promise<ProviderModelsResult>;
+    testSpeechCapability: (
+      input: TestSpeechCapabilityInput,
+    ) => Promise<SpeechConnectionTestResult>;
   };
   searchProvider: {
     get: () => Promise<SearchProviderSettings>;

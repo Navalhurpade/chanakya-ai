@@ -54,11 +54,15 @@ import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type {
+  AudioCapabilityConfig,
   Provider,
   ProviderKind,
   ProviderModel,
   ProviderSettings,
   SaveProviderInput,
+  SpeechCapabilityKey,
+  SpeechConnectionTestResult,
+  SpeechRequestParameters,
 } from './shared/provider-contracts';
 import { MAX_ATTACHMENTS_PER_MESSAGE, type AttachedFile } from './shared/attachment-contracts';
 import type { SaveSearchProviderInput, SearchProviderSettings } from './shared/search-provider-contracts';
@@ -2620,6 +2624,8 @@ function SettingsScreen({
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [saving, setSaving] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState<string | null>(null);
+  const [testingSpeech, setTestingSpeech] = useState<string | null>(null);
+  const [speechTestResults, setSpeechTestResults] = useState<Record<string, SpeechConnectionTestResult>>({});
   const [actionError, setActionError] = useState('');
 
   async function saveProvider(input: SaveProviderInput) {
@@ -2680,6 +2686,34 @@ function SettingsScreen({
       onSettingsChange(await window.chanakya.providers.setEnabled(provider.id, enabled));
     } catch (updateError) {
       setActionError(getErrorMessage(updateError));
+    }
+  }
+
+  async function testProviderSpeech(provider: Provider, capability: SpeechCapabilityKey) {
+    const key = `${provider.id}:${capability}`;
+    const config = capability === 'speech-to-text' ? provider.capabilities.speechToText : provider.capabilities.textToSpeech;
+    setActionError('');
+    setTestingSpeech(key);
+    try {
+      const result = await window.chanakya.providers.testSpeechCapability({
+        providerId: provider.id,
+        capability,
+        kind: provider.kind,
+        ...(provider.kind === 'custom' && provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
+        allowPrivateNetwork: provider.allowPrivateNetwork,
+        enabled: config.enabled,
+        model: config.model,
+        ...(config.endpoint ? { endpoint: config.endpoint } : {}),
+        parameters: config.parameters,
+      });
+      setSpeechTestResults((current) => ({ ...current, [key]: result }));
+    } catch (testError) {
+      setSpeechTestResults((current) => ({
+        ...current,
+        [key]: { capability, ok: false, message: getErrorMessage(testError) },
+      }));
+    } finally {
+      setTestingSpeech(null);
     }
   }
 
@@ -2836,6 +2870,8 @@ function SettingsScreen({
                                 {provider.models.length > 0
                                   ? ` · ${provider.models.length} models`
                                   : ''}
+                                {provider.capabilities.speechToText.enabled ? ' · STT' : ''}
+                                {provider.capabilities.textToSpeech.enabled ? ' · TTS' : ''}
                               </small>
                             </span>
                             <span className="provider-status">
@@ -2876,6 +2912,44 @@ function SettingsScreen({
                             <button className="provider-action danger" onClick={() => void removeProvider(provider.id)}>
                               Remove
                             </button>
+                          </div>
+                          <div className="provider-speech-capabilities">
+                            {(['speech-to-text', 'text-to-speech'] as const).map((capability) => {
+                              const config =
+                                capability === 'speech-to-text'
+                                  ? provider.capabilities.speechToText
+                                  : provider.capabilities.textToSpeech;
+                              const key = `${provider.id}:${capability}`;
+                              const result = speechTestResults[key];
+                              const label = capability === 'speech-to-text' ? 'Speech-to-text' : 'Text-to-speech';
+                              return (
+                                <div className="provider-speech-row" key={capability}>
+                                  <span className="provider-speech-label">{label}</span>
+                                  {config.enabled ? (
+                                    <>
+                                      <code className="provider-speech-model">{config.model}</code>
+                                      <button
+                                        type="button"
+                                        className="provider-action"
+                                        onClick={() => void testProviderSpeech(provider, capability)}
+                                        disabled={testingSpeech === key}
+                                      >
+                                        {testingSpeech === key ? 'Testing…' : 'Test'}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span className="provider-speech-unavailable">
+                                      Not enabled · chat model is not used
+                                    </span>
+                                  )}
+                                  {result && (
+                                    <span className={`speech-test-result ${result.ok ? 'ok' : 'error'}`}>
+                                      {result.message}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       ))}
@@ -3615,6 +3689,160 @@ function SearchProviderForm({
   );
 }
 
+type AudioCapabilityDraft = {
+  enabled: boolean;
+  model: string;
+  endpoint: string;
+  parameters: string;
+};
+
+const INITIAL_TEXT_TO_SPEECH_MODEL = 'neural-tts';
+
+function capabilityToDraft(capability: AudioCapabilityConfig | undefined, defaultModel = ''): AudioCapabilityDraft {
+  return {
+    enabled: capability?.enabled ?? false,
+    model: capability?.model?.trim() ? capability.model : defaultModel,
+    endpoint: capability?.endpoint ?? '',
+    parameters: JSON.stringify(capability?.parameters ?? {}),
+  };
+}
+
+function parseSpeechParameters(value: string): SpeechRequestParameters {
+  if (!value.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error('Speech request parameters must be valid JSON.');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Speech request parameters must be a JSON object.');
+  }
+  const result: SpeechRequestParameters = {};
+  for (const [name, item] of Object.entries(parsed)) {
+    if (typeof item !== 'string' && typeof item !== 'number' && typeof item !== 'boolean') {
+      throw new Error(`Parameter "${name}" must be a string, number, or boolean.`);
+    }
+    if (typeof item === 'number' && !Number.isFinite(item)) {
+      throw new Error(`Parameter "${name}" must be a finite number.`);
+    }
+    result[name] = item;
+  }
+  return result;
+}
+
+function draftToCapability(draft: AudioCapabilityDraft): AudioCapabilityConfig {
+  const endpoint = draft.endpoint.trim();
+  return {
+    enabled: draft.enabled,
+    model: draft.model.trim(),
+    ...(endpoint ? { endpoint } : {}),
+    parameters: parseSpeechParameters(draft.parameters),
+  };
+}
+
+function SpeechCapabilityFields({
+  capability,
+  draft,
+  baseUrl,
+  saving,
+  testing,
+  result,
+  onChange,
+  onTest,
+}: {
+  capability: SpeechCapabilityKey;
+  draft: AudioCapabilityDraft;
+  baseUrl: string;
+  saving: boolean;
+  testing: boolean;
+  result?: SpeechConnectionTestResult;
+  onChange: (next: AudioCapabilityDraft) => void;
+  onTest: () => void;
+}) {
+  const label = capability === 'speech-to-text' ? 'Speech-to-text' : 'Text-to-speech';
+  const endpointPath = capability === 'speech-to-text' ? '/audio/transcriptions' : '/audio/speech';
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  const endpointPlaceholder = `${base || 'https://api.example.com/v1'}${endpointPath}`;
+
+  function update(patch: Partial<AudioCapabilityDraft>) {
+    onChange({ ...draft, ...patch });
+  }
+
+  return (
+    <fieldset className="speech-capability-fields">
+      <legend>{label}</legend>
+      <label className="private-network-option enabled-option">
+        <input
+          type="checkbox"
+          checked={draft.enabled}
+          onChange={(event) =>
+            update({
+              enabled: event.target.checked,
+              ...(capability === 'text-to-speech' &&
+              event.target.checked &&
+              !draft.model.trim()
+                ? { model: INITIAL_TEXT_TO_SPEECH_MODEL }
+                : {}),
+            })
+          }
+        />
+        <span>Enable {label.toLowerCase()}</span>
+      </label>
+      {!draft.enabled && (
+        <small className="speech-capability-hint">
+          Not configured. Chat completions are never used as a fallback for speech.
+        </small>
+      )}
+      <div className="provider-form-grid">
+        <label className="settings-field">
+          {label} model identifier
+          <input
+            required={draft.enabled}
+            maxLength={200}
+            value={draft.model}
+            onChange={(event) => update({ model: event.target.value })}
+            placeholder={capability === 'speech-to-text' ? 'e.g. whisper-1' : 'e.g. neural-tts'}
+          />
+        </label>
+        <label className="settings-field">
+          Endpoint override (optional)
+          <input
+            type="url"
+            maxLength={2048}
+            value={draft.endpoint}
+            onChange={(event) => update({ endpoint: event.target.value })}
+            placeholder={endpointPlaceholder}
+          />
+        </label>
+      </div>
+      <label className="settings-field">
+        {label} request parameters (optional JSON object)
+        <textarea
+          rows={2}
+          value={draft.parameters}
+          onChange={(event) => update({ parameters: event.target.value })}
+          placeholder="{}"
+        />
+      </label>
+      <div className="speech-capability-actions">
+        <button
+          type="button"
+          className="provider-action"
+          onClick={onTest}
+          disabled={!draft.enabled || testing || saving}
+          title={!draft.enabled ? 'Enable this capability before testing it.' : undefined}
+        >
+          {testing ? 'Testing…' : `Test ${label.toLowerCase()}`}
+        </button>
+        {result && (
+          <span className={`speech-test-result ${result.ok ? 'ok' : 'error'}`}>{result.message}</span>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 function ProviderForm({
   provider,
   saving,
@@ -3640,6 +3868,16 @@ function ProviderForm({
   const [customHeaders, setCustomHeaders] = useState('');
   const [enabled, setEnabled] = useState(provider?.enabled ?? true);
   const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(provider?.allowPrivateNetwork ?? false);
+  const [speechToText, setSpeechToText] = useState<AudioCapabilityDraft>(() =>
+    capabilityToDraft(provider?.capabilities.speechToText),
+  );
+  const [textToSpeech, setTextToSpeech] = useState<AudioCapabilityDraft>(() =>
+    capabilityToDraft(provider?.capabilities.textToSpeech, provider ? '' : INITIAL_TEXT_TO_SPEECH_MODEL),
+  );
+  const [testingSpeech, setTestingSpeech] = useState<SpeechCapabilityKey | null>(null);
+  const [speechTestResults, setSpeechTestResults] = useState<
+    Partial<Record<SpeechCapabilityKey, SpeechConnectionTestResult>>
+  >({});
   const [formError, setFormError] = useState('');
 
   function changeKind(nextKind: ProviderKind) {
@@ -3691,6 +3929,74 @@ function ProviderForm({
     }
   }
 
+  async function testSpeechCapability(capability: SpeechCapabilityKey) {
+    setFormError('');
+    let parsedHeaders: Record<string, string> | undefined;
+    if (customHeaders.trim()) {
+      try {
+        parsedHeaders = readCustomHeaders();
+      } catch {
+        setFormError('Enter custom headers as valid JSON.');
+        return;
+      }
+    }
+    const draft = capability === 'speech-to-text' ? speechToText : textToSpeech;
+    let audioCapability: AudioCapabilityConfig;
+    try {
+      audioCapability = draftToCapability(draft);
+    } catch (parameterError) {
+      setFormError(getErrorMessage(parameterError));
+      return;
+    }
+    if (!audioCapability.enabled) {
+      setSpeechTestResults((current) => ({
+        ...current,
+        [capability]: {
+          capability,
+          ok: false,
+          message:
+            'This capability is not enabled. Enable it before testing; chat completions are not used for speech.',
+        },
+      }));
+      return;
+    }
+    if (!audioCapability.model) {
+      setSpeechTestResults((current) => ({
+        ...current,
+        [capability]: {
+          capability,
+          ok: false,
+          message: 'Enter a model identifier for this capability before testing.',
+        },
+      }));
+      return;
+    }
+    setTestingSpeech(capability);
+    try {
+      const result = await window.chanakya.providers.testSpeechCapability({
+        ...(provider ? { providerId: provider.id } : {}),
+        capability,
+        kind,
+        ...(kind === 'custom' ? { baseUrl } : {}),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        allowPrivateNetwork,
+        ...(parsedHeaders ? { customHeaders: parsedHeaders } : {}),
+        enabled: audioCapability.enabled,
+        model: audioCapability.model,
+        ...(audioCapability.endpoint ? { endpoint: audioCapability.endpoint } : {}),
+        parameters: audioCapability.parameters,
+      });
+      setSpeechTestResults((current) => ({ ...current, [capability]: result }));
+    } catch (testError) {
+      setSpeechTestResults((current) => ({
+        ...current,
+        [capability]: { capability, ok: false, message: getErrorMessage(testError) },
+      }));
+    } finally {
+      setTestingSpeech(null);
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError('');
@@ -3703,6 +4009,17 @@ function ProviderForm({
         return;
       }
     }
+    let capabilities: Provider['capabilities'];
+    try {
+      capabilities = {
+        chat: provider?.capabilities.chat ?? true,
+        speechToText: draftToCapability(speechToText),
+        textToSpeech: draftToCapability(textToSpeech),
+      };
+    } catch (parameterError) {
+      setFormError(getErrorMessage(parameterError));
+      return;
+    }
 
     const input: SaveProviderInput = {
       ...(provider ? { id: provider.id } : {}),
@@ -3714,6 +4031,7 @@ function ProviderForm({
       ...(kind === 'custom' ? { baseUrl } : {}),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       ...(parsedHeaders ? { customHeaders: parsedHeaders } : {}),
+      capabilities,
     };
     await onSave(input);
   }
@@ -3839,6 +4157,34 @@ function ProviderForm({
           }
         />
       </label>
+      <div className="speech-capabilities-section">
+        <div className="speech-capabilities-heading">
+          <strong>Speech capabilities</strong>
+          <small>
+            Optional and configured separately from chat. Audio endpoints are never assumed to exist on a chat provider.
+          </small>
+        </div>
+        <SpeechCapabilityFields
+          capability="speech-to-text"
+          draft={speechToText}
+          baseUrl={baseUrl}
+          saving={saving}
+          testing={testingSpeech === 'speech-to-text'}
+          result={speechTestResults['speech-to-text']}
+          onChange={setSpeechToText}
+          onTest={() => void testSpeechCapability('speech-to-text')}
+        />
+        <SpeechCapabilityFields
+          capability="text-to-speech"
+          draft={textToSpeech}
+          baseUrl={baseUrl}
+          saving={saving}
+          testing={testingSpeech === 'text-to-speech'}
+          result={speechTestResults['text-to-speech']}
+          onChange={setTextToSpeech}
+          onTest={() => void testSpeechCapability('text-to-speech')}
+        />
+      </div>
       <label className="private-network-option enabled-option">
         <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
         <span>Enable this provider</span>
