@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { base64ToBytes, bytesToBase64 } from '../shared/voice-contracts';
 import type { AudioRecording } from './audio-recorder';
 import { playAudioInBrowser } from './audio-playback';
+import { convertRecordingToSpeechWav } from './recording-wav';
 import {
   createVoiceController,
   type VoiceController,
@@ -30,12 +31,13 @@ export async function transcribeWithDesktopVoice(
   recording: AudioRecording,
   requestId: string,
 ): Promise<{ text: string }> {
+  const speechRecording = await convertRecordingToSpeechWav(recording);
   return window.chanakya.voice.transcribe({
     requestId,
     providerId,
-    audioBase64: bytesToBase64(recording.audio),
-    mimeType: recording.mimeType,
-    fileName: recording.fileName,
+    audioBase64: bytesToBase64(speechRecording.audio),
+    mimeType: speechRecording.mimeType,
+    fileName: speechRecording.fileName,
   });
 }
 

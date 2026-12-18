@@ -20,6 +20,7 @@ import type {
   MemoryUpdateInput,
 } from './memory-contracts';
 import type {
+  LocalSpeechSettings,
   VoiceSynthesizeInput,
   VoiceSynthesizeResult,
   VoiceTranscribeInput,
@@ -88,6 +89,10 @@ export type DesktopApi = {
       input: VoiceSynthesizeInput,
     ) => Promise<VoiceSynthesizeResult>;
     cancel: (requestId: string) => Promise<boolean>;
+    getLocalSettings: () => Promise<LocalSpeechSettings>;
+    saveLocalSettings: (
+      input: LocalSpeechSettings,
+    ) => Promise<LocalSpeechSettings>;
   };
   email: {
     sendDraft: (input: SendEmailInput) => Promise<SendEmailResult>;

@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   ArrowUpRight,
   ArrowLeft,
   Check,
@@ -66,6 +67,12 @@ import type {
 } from './shared/provider-contracts';
 import { MAX_ATTACHMENTS_PER_MESSAGE, type AttachedFile } from './shared/attachment-contracts';
 import type { SaveSearchProviderInput, SearchProviderSettings } from './shared/search-provider-contracts';
+import {
+  defaultLocalSpeechSettings,
+  findLocalSpeechVoice,
+  LOCAL_SPEECH_VOICE_PRESETS,
+  type LocalSpeechSettings,
+} from './shared/voice-contracts';
 import type { MemoryListInput, MemoryRecord, MemoryType } from './shared/memory-contracts';
 import {
   areUserQuestionAnswersValid,
@@ -107,7 +114,7 @@ import {
 } from './voice/use-desktop-voice';
 import './index.css';
 
-type SettingsTab = 'appearance' | 'providers' | 'memory' | 'skills' | 'mcp' | 'google';
+type SettingsTab = 'appearance' | 'voice' | 'providers' | 'memory' | 'skills' | 'mcp' | 'google';
 type MemoryDraft = {
   id?: string;
   type: MemoryType;
@@ -282,6 +289,9 @@ function App() {
   const [providerSettings, setProviderSettings] = useState<ProviderSettings>(initialProviderSettings);
   const [searchProviderSettings, setSearchProviderSettings] =
     useState<SearchProviderSettings>(initialSearchProviderSettings);
+  const [localSpeechSettings, setLocalSpeechSettings] = useState<LocalSpeechSettings>(() =>
+    defaultLocalSpeechSettings(),
+  );
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
@@ -361,12 +371,19 @@ function App() {
     : null;
   const selectedProviderRef = useRef<Provider | undefined>(selectedProvider);
   selectedProviderRef.current = selectedProvider;
+  const localSpeechSettingsRef = useRef<LocalSpeechSettings>(localSpeechSettings);
+  localSpeechSettingsRef.current = localSpeechSettings;
   const chatModeRef = useRef<ChatMode>(chatMode);
   chatModeRef.current = chatMode;
+  const localSpeechAvailable = localSpeechSettings.enabled;
   const ttsAvailable = Boolean(
-    selectedProvider?.capabilities.textToSpeech.enabled &&
-      selectedProvider.capabilities.textToSpeech.model.trim(),
+    localSpeechAvailable ||
+      (selectedProvider?.capabilities.textToSpeech.enabled &&
+        selectedProvider.capabilities.textToSpeech.model.trim()),
   );
+  const localVoiceLabel = localSpeechAvailable
+    ? `local · ${findLocalSpeechVoice(localSpeechSettings.voice)?.name ?? localSpeechSettings.voice}`
+    : undefined;
 
   const voiceController = useDesktopVoice({
     getSpeechInputError: () => getCurrentSpeechInputError(),
@@ -635,6 +652,14 @@ function App() {
       .catch((error: unknown) => {
         if (active) setSettingsError(getErrorMessage(error));
       });
+    window.chanakya.voice
+      .getLocalSettings()
+      .then((settings) => {
+        if (active) setLocalSpeechSettings(settings);
+      })
+      .catch((error: unknown) => {
+        if (active) setSettingsError(getErrorMessage(error));
+      });
     return () => {
       active = false;
     };
@@ -792,12 +817,14 @@ function App() {
     setSettingsLoading(true);
     setSettingsError('');
     try {
-      const [providers, searchProvider] = await Promise.all([
+      const [providers, searchProvider, voiceSettings] = await Promise.all([
         window.chanakya.providers.list(),
         window.chanakya.searchProvider.get(),
+        window.chanakya.voice.getLocalSettings(),
       ]);
       setProviderSettings(providers);
       setSearchProviderSettings(searchProvider);
+      setLocalSpeechSettings(voiceSettings);
     } catch (error) {
       setSettingsError(getErrorMessage(error));
     } finally {
@@ -863,6 +890,7 @@ function App() {
       return 'The selected provider is disabled. Choose an enabled provider before using voice.';
     }
     const capability = provider.capabilities.speechToText;
+    if (localSpeechSettingsRef.current.enabled) return null;
     if (!capability.enabled) {
       return `Speech-to-text is not enabled for ${provider.name}. Configure it in provider settings.`;
     }
@@ -921,8 +949,9 @@ function App() {
     activeRunRef.current = run;
     setActiveRun(run);
     const shouldSpeak = Boolean(
-      providerForRun.capabilities.textToSpeech.enabled &&
-        providerForRun.capabilities.textToSpeech.model.trim() &&
+      (localSpeechSettingsRef.current.enabled ||
+        (providerForRun.capabilities.textToSpeech.enabled &&
+          providerForRun.capabilities.textToSpeech.model.trim())) &&
         (speakReplies || options?.voiceOrigin),
     );
     voiceController.prepareAssistantResponse({
@@ -1416,8 +1445,8 @@ function App() {
                 <VoiceSpeakToggle
                   enabled={speakReplies}
                   available={ttsAvailable}
-                  model={selectedProvider?.capabilities.textToSpeech.model}
-                  providerName={selectedProvider?.name}
+                  model={localSpeechAvailable ? localVoiceLabel : selectedProvider?.capabilities.textToSpeech.model}
+                  providerName={localSpeechAvailable ? undefined : selectedProvider?.name}
                   onToggle={toggleSpeakReplies}
                 />
                 <span className="tool-divider" />
@@ -1538,6 +1567,7 @@ function App() {
           activeTab={settingsTab}
           settings={providerSettings}
           searchSettings={searchProviderSettings}
+          voiceSettings={localSpeechSettings}
           accentColor={accentColor}
           theme={theme}
           reduceMotion={reduceMotion}
@@ -1552,6 +1582,7 @@ function App() {
             setSearchProviderSettings(settings);
             if (!settings.enabled) setInternetEnabled(false);
           }}
+          onVoiceSettingsChange={setLocalSpeechSettings}
           onAccentColorChange={setAccentColor}
           onSelectProvider={(providerId) => void chooseProvider(providerId)}
         />
@@ -2730,6 +2761,7 @@ function SettingsScreen({
   activeTab,
   settings,
   searchSettings,
+  voiceSettings,
   accentColor,
   theme,
   reduceMotion,
@@ -2741,12 +2773,14 @@ function SettingsScreen({
   onToggleReduceMotion,
   onSettingsChange,
   onSearchSettingsChange,
+  onVoiceSettingsChange,
   onAccentColorChange,
   onSelectProvider,
 }: {
   activeTab: SettingsTab;
   settings: ProviderSettings;
   searchSettings: SearchProviderSettings;
+  voiceSettings: LocalSpeechSettings;
   accentColor: string;
   theme: 'dark' | 'light';
   reduceMotion: boolean;
@@ -2758,12 +2792,14 @@ function SettingsScreen({
   onToggleReduceMotion: () => void;
   onSettingsChange: (settings: ProviderSettings) => void;
   onSearchSettingsChange: (settings: SearchProviderSettings) => void;
+  onVoiceSettingsChange: (settings: LocalSpeechSettings) => void;
   onAccentColorChange: (color: string) => void;
   onSelectProvider: (providerId: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingVoice, setSavingVoice] = useState(false);
   const [refreshingModels, setRefreshingModels] = useState<string | null>(null);
   const [testingSpeech, setTestingSpeech] = useState<string | null>(null);
   const [speechTestResults, setSpeechTestResults] = useState<Record<string, SpeechConnectionTestResult>>({});
@@ -2792,6 +2828,18 @@ function SettingsScreen({
       setActionError(getErrorMessage(saveError));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveVoiceSettings(input: LocalSpeechSettings) {
+    setSavingVoice(true);
+    setActionError('');
+    try {
+      onVoiceSettingsChange(await window.chanakya.voice.saveLocalSettings(input));
+    } catch (saveError) {
+      setActionError(getErrorMessage(saveError));
+    } finally {
+      setSavingVoice(false);
     }
   }
 
@@ -2864,6 +2912,7 @@ function SettingsScreen({
     icon: typeof Palette;
   }[] = [
     { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'voice', label: 'Voice', icon: AudioLines },
     { id: 'providers', label: 'Providers & search', icon: KeyRound },
     { id: 'memory', label: 'Local memory', icon: Database },
     { id: 'skills', label: 'Skills marketplace', icon: Grid2X2 },
@@ -2875,27 +2924,35 @@ function SettingsScreen({
       number: '01',
       description: 'Make Chanakya feel at home on your desktop.',
     },
-    providers: {
+    voice: {
       number: '02',
+      description: 'Choose the bundled local voice used for speaking replies.',
+    },
+    providers: {
+      number: '03',
       description: 'Configure model access and the web source used in conversations.',
     },
     memory: {
-      number: '03',
+      number: '04',
       description: 'Manage the preferences, facts, and decisions Chanakya remembers.',
     },
     skills: {
-      number: '04',
+      number: '05',
       description: 'Add and manage skills available to your assistant.',
     },
     mcp: {
-      number: '05',
+      number: '06',
       description: 'Discover and install local STDIO servers from the official MCP Registry.',
     },
     google: {
-      number: '06',
+      number: '07',
       description: 'Sign in with Google and connect official Workspace MCP services.',
     },
   };
+  const selectedVoicePreset = findLocalSpeechVoice(voiceSettings.voice);
+  const englishVoicePresets = LOCAL_SPEECH_VOICE_PRESETS.filter((preset) =>
+    preset.accent.endsWith('English'),
+  );
 
   return (
     <section className="settings-screen" aria-labelledby="settings-heading">
@@ -3221,6 +3278,76 @@ function SettingsScreen({
                     </div>
                   </section>
                 </div>
+              </section>
+            )}
+            {activeTab === 'voice' && (
+              <section className="settings-section">
+                <div className="settings-intro">
+                  <div>
+                    <h3>Local speech</h3>
+                    <p>
+                      Speech recognition and spoken replies run on this device with the bundled
+                      Moonshine and Kokoro models. No model download or network connection is needed.
+                    </p>
+                  </div>
+                </div>
+                {(error || actionError) && <div className="settings-error">{actionError || error}</div>}
+                <section className="settings-card voice-settings-card">
+                  <div className="settings-card-heading">
+                    <h2>Voice preset</h2>
+                    <p>
+                      Pick the voice Chanakya uses for spoken replies. The default is Michael
+                      (American English, male).
+                    </p>
+                  </div>
+                  <label className="settings-field voice-preset-field">
+                    <span>Voice preset</span>
+                    <select
+                      value={voiceSettings.voice}
+                      disabled={!voiceSettings.enabled || savingVoice}
+                      onChange={(event) =>
+                        void saveVoiceSettings({
+                          ...voiceSettings,
+                          voice: event.target.value as LocalSpeechSettings['voice'],
+                        })
+                      }
+                    >
+                      {englishVoicePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} — {preset.accent} · {preset.gender}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedVoicePreset && (
+                    <div className="voice-preset-summary">
+                      <strong>{selectedVoicePreset.name}</strong>
+                      <span>
+                        {selectedVoicePreset.accent} · {selectedVoicePreset.gender} ·{' '}
+                        <code>{selectedVoicePreset.id}</code>
+                      </span>
+                    </div>
+                  )}
+                  <label className="private-network-option enabled-option">
+                    <input
+                      type="checkbox"
+                      checked={voiceSettings.enabled}
+                      disabled={savingVoice}
+                      onChange={(event) =>
+                        void saveVoiceSettings({
+                          ...voiceSettings,
+                          enabled: event.target.checked,
+                        })
+                      }
+                    />
+                    <span>Use bundled local speech for listening and spoken replies</span>
+                  </label>
+                  <p className="voice-settings-hint">
+                    {voiceSettings.enabled
+                      ? 'Local speech is active. Disable it to fall back to the speech capabilities configured on your selected provider.'
+                      : 'Local speech is off. Voice input and spoken replies use the selected provider’s speech capabilities when enabled.'}
+                  </p>
+                </section>
               </section>
             )}
             {activeTab === 'memory' && <MemorySettingsPanel />}

@@ -1463,7 +1463,7 @@ test('dispose cleans up active recordings, listeners, and pending transcriptions
   assert.equal(delivered, 0);
 });
 
-test('continuous listener preserves the MediaRecorder header when pre-roll trims chunks', async () => {
+test('continuous listener keeps the full MediaRecorder stream when pre-roll is trimmed', async () => {
   const stream = new FakeStream();
   const recorders: FakeChunkMediaRecorder[] = [];
 
@@ -1582,8 +1582,13 @@ test('continuous listener preserves the MediaRecorder header when pre-roll trims
     currentSamples = silenceSamples;
 
     const recording = await utterance.promise;
+    // The full MediaRecorder stream is preserved so the container remains
+    // decodable; leading silence is trimmed later using trim metadata.
     assert.deepEqual([...recording.audio.slice(0, header.length)], header);
-    assert.deepEqual([...recording.audio.slice(header.length)], [2, 3, 4, 5, 6]);
+    assert.deepEqual(
+      [...recording.audio.slice(header.length)],
+      [1, 2, 3, 4, 5, 6],
+    );
   } finally {
     await listener.stop();
   }

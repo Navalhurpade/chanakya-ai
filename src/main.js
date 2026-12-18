@@ -17,8 +17,14 @@ import { MemoryStore } from './main/memory-store';
 import { registerSkillsIpc } from './main/skills-ipc';
 import { SkillStore } from './main/skill-store';
 import { loadProviderForChat, loadSpeechAdapterForProvider, registerProviderIpc } from './main/provider-ipc';
+import {
+  createLocalSpeechToTextAdapter,
+  createLocalTextToSpeechAdapter,
+} from './main/speech/local-speech-adapter';
+import { createLocalSpeechEngine } from './main/speech/local-speech-engine';
 import { createVoiceService } from './main/voice/voice-service';
 import { registerVoiceIpc } from './main/voice/voice-ipc';
+import { createVoiceSettingsStore } from './main/voice/voice-settings-store';
 import { GoogleAuthService } from './main/google-auth-service';
 import { registerGoogleAuthIpc } from './main/google-auth-ipc';
 import { GmailSender } from './main/gmail-sender';
@@ -241,11 +247,41 @@ app.whenReady().then(async () => {
     ),
   );
   registerProviderIpc(isTrustedRendererSender);
-  const voiceService = createVoiceService({
-    loadTranscriber: (providerId) => loadSpeechAdapterForProvider(providerId, 'speech-to-text'),
-    loadSynthesizer: (providerId) => loadSpeechAdapterForProvider(providerId, 'text-to-speech'),
+  const voiceSettingsStore = createVoiceSettingsStore(
+    path.join(app.getPath('userData'), 'voice-settings.json'),
+  );
+  await voiceSettingsStore.load();
+  const localSpeechEngine = createLocalSpeechEngine({
+    modelsDir: app.isPackaged
+      ? path.join(process.resourcesPath, 'speech')
+      : path.join(app.getAppPath(), 'resources', 'speech'),
   });
-  registerVoiceIpc(voiceService, isTrustedRendererSender);
+  if (voiceSettingsStore.get().enabled) {
+    // Warm the bundled models in the background so the first spoken turn does
+    // not pay the model load cost.
+    void localSpeechEngine.warmup().catch((error) => {
+      console.error('Local speech warmup failed:', error);
+    });
+  }
+  const voiceService = createVoiceService({
+    loadTranscriber: async (providerId) => {
+      if (voiceSettingsStore.get().enabled) {
+        return createLocalSpeechToTextAdapter(localSpeechEngine);
+      }
+      return loadSpeechAdapterForProvider(providerId, 'speech-to-text');
+    },
+    loadSynthesizer: async (providerId) => {
+      const settings = voiceSettingsStore.get();
+      if (settings.enabled) {
+        return createLocalTextToSpeechAdapter(localSpeechEngine, {
+          voiceId: settings.voice,
+          speed: 1,
+        });
+      }
+      return loadSpeechAdapterForProvider(providerId, 'text-to-speech');
+    },
+  });
+  registerVoiceIpc(voiceService, isTrustedRendererSender, voiceSettingsStore);
   registerGoogleAuthIpc(googleAuthService, googleWorkspacePlugin, isTrustedRendererSender);
   registerSearchProviderIpc(isTrustedRendererSender);
   registerMemoryIpc(memoryStore, isTrustedRendererSender);
@@ -264,6 +300,7 @@ app.whenReady().then(async () => {
     event.preventDefault();
     shuttingDown = true;
     voiceService.cancelAll();
+    localSpeechEngine.dispose();
     googleWorkspacePlugin.dispose();
     googleAuthService.dispose();
     void mcpClientManager.dispose().then(

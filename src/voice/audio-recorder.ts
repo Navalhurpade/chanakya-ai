@@ -26,6 +26,8 @@ export type AudioRecording = {
   mimeType: string;
   fileName: string;
   durationMs: number;
+  // Leading silence to drop after decoding, relative to the start of `audio`.
+  trimStartMs?: number;
 };
 
 export type MicrophoneConstraints = MediaStreamConstraints;

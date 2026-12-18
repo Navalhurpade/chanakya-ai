@@ -9,13 +9,13 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
 const config = {
   packagerConfig: {
-    extraResource: ['skills'],
+    extraResource: ['skills', 'resources/speech'],
     extendInfo: {
       NSMicrophoneUsageDescription:
         'Chanakya uses your microphone for voice input and conversation.',
     },
     asar: {
-      unpack: '**/*.node',
+      unpack: ['**/*.node', '**/*.so', '**/*.dylib', '**/*.dll'],
     },
     ignore: (file) => {
       if (!file) return false;
@@ -25,7 +25,10 @@ const config = {
         file === '/node_modules/better-sqlite3' ||
         file.startsWith('/node_modules/better-sqlite3/') ||
         file === '/node_modules/node-addon-api' ||
-        file.startsWith('/node_modules/node-addon-api/')
+        file.startsWith('/node_modules/node-addon-api/') ||
+        file === '/node_modules/sherpa-onnx-node' ||
+        file.startsWith('/node_modules/sherpa-onnx-node/') ||
+        file.startsWith('/node_modules/sherpa-onnx-')
       );
     },
   },

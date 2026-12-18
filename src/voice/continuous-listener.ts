@@ -45,7 +45,10 @@ const MICROPHONE_CONSTRAINTS: MediaStreamConstraints = {
 };
 
 const TIMESLICE_MS = 100;
-const PRE_ROLL_CHUNKS = 4;
+// Keep all recorder chunks in the WebM stream (dropping chunks can cut a
+// cluster and make the container undecodable). Instead, trim leading silence
+// after decoding using utterance timing metadata.
+const PRE_ROLL_MS = 400;
 const MAX_RECORDING_BYTES = 25 * 1024 * 1024;
 
 function defaultRequestMicrophone(
@@ -90,14 +93,11 @@ export function createContinuousListener(
   let interval: ReturnType<typeof setInterval> | null = null;
   let recorder: MediaRecorderLike | null = null;
   let recorderMimeType = 'audio/webm';
-  // MediaRecorder only writes the container header (for example the WebM EBML
-  // header and tracks) in its first dataavailable chunk. Deferring utterances
-  // with a short pre-roll must not discard that chunk, or the assembled clip is
-  // malformed and transcription providers reject it.
-  let initialChunk: Blob | null = null;
-  let preRollChunks: Blob[] = [];
-  let utteranceChunks: Blob[] = [];
-  let capturing = false;
+  // Retain every chunk from the MediaRecorder in order. MediaRecorder writes
+  // the container header in its first dataavailable chunk; trimming chunks in
+  // the middle can split a container cluster and corrupt the stream.
+  let recorderChunks: Blob[] = [];
+  let captureStartedAt = 0;
   let listening = false;
   let started = false;
   let stopped = false;
@@ -143,13 +143,7 @@ export function createContinuousListener(
   function onData(event: unknown) {
     const data = (event as { data?: Blob }).data;
     if (!data || data.size === 0) return;
-    if (!initialChunk) initialChunk = data;
-    if (capturing) {
-      utteranceChunks.push(data);
-    } else {
-      preRollChunks.push(data);
-      if (preRollChunks.length > PRE_ROLL_CHUNKS) preRollChunks.shift();
-    }
+    recorderChunks.push(data);
   }
 
   function onRecorderError() {
@@ -188,10 +182,8 @@ export function createContinuousListener(
     recorder = activeRecorder;
     recorderMimeType =
       activeRecorder.mimeType || selectedMimeType || 'audio/webm';
-    initialChunk = null;
-    preRollChunks = [];
-    utteranceChunks = [];
-    capturing = false;
+    recorderChunks = [];
+    captureStartedAt = now();
     finalizing = false;
     activeRecorder.addEventListener('dataavailable', onData);
     activeRecorder.addEventListener('error', onRecorderError);
@@ -207,10 +199,8 @@ export function createContinuousListener(
   }
 
   function resetCaptureState() {
-    capturing = false;
-    initialChunk = null;
-    preRollChunks = [];
-    utteranceChunks = [];
+    recorderChunks = [];
+    captureStartedAt = 0;
     finalizing = false;
   }
 
@@ -235,9 +225,6 @@ export function createContinuousListener(
     const activeRecorder = recorder;
     const durationMs = Math.max(0, now() - utteranceStartedAt);
     const fallbackMimeType = recorderMimeType;
-    // Keep routing the final MediaRecorder dataavailable event into the
-    // utterance chunks while stop() flushes the container.
-    capturing = true;
 
     if (activeRecorder) {
       await new Promise<void>((resolve) => {
@@ -269,15 +256,18 @@ export function createContinuousListener(
       if (recorder === activeRecorder) recorder = null;
     }
 
-    const headerChunk = initialChunk;
-    const finalChunks =
-      headerChunk && utteranceChunks[0] !== headerChunk
-        ? [headerChunk, ...utteranceChunks]
-        : [...utteranceChunks];
+    const finalChunks = [...recorderChunks];
     const finalMimeType =
       finalChunks.find((chunk) => chunk.type)?.type ||
       fallbackMimeType ||
       'audio/webm';
+    const trimStartMs =
+      captureStartedAt > 0
+        ? Math.max(
+            0,
+            Math.round(utteranceStartedAt - captureStartedAt - PRE_ROLL_MS),
+          )
+        : 0;
     resetCaptureState();
     vad.reset();
 
@@ -321,6 +311,7 @@ export function createContinuousListener(
         mimeType: finalMimeType.split(';')[0].trim() || 'audio/webm',
         fileName: `voice-utterance.${extensionForAudioMimeType(finalMimeType)}`,
         durationMs,
+        ...(trimStartMs > 0 ? { trimStartMs } : {}),
       });
     } catch {
       if (!stopped) {
@@ -346,16 +337,8 @@ export function createContinuousListener(
 
     const result = vad.process(samples, timestamp);
     if (result === 'speech-start') {
-      capturing = true;
-      utteranceChunks = [...preRollChunks];
-      preRollChunks = [];
       utteranceStartedAt = timestamp;
-    } else if (result === 'speech-discarded') {
-      capturing = false;
-      utteranceChunks = [];
-      preRollChunks = [];
     } else if (result === 'speech-end') {
-      capturing = false;
       void finalizeUtterance();
     }
   }

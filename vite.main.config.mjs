@@ -12,6 +12,7 @@ export default defineConfig({
         'jsdom',
         '@mozilla/readability',
         'turndown',
+        'sherpa-onnx-node',
       ],
     },
   },

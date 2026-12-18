@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import {
   audioCapabilitySchema,
@@ -6,6 +9,26 @@ import {
   saveProviderInputSchema,
   storedProviderSchema,
 } from '../src/shared/provider-contracts';
+import {
+  decodeWavPcm16,
+  encodeWavPcm16,
+} from '../src/shared/audio-wav';
+import {
+  LOCAL_SPEECH_VOICE_PRESETS,
+  defaultLocalSpeechSettings,
+  localSpeechSettingsSchema,
+  localSpeechVoiceSpeakerId,
+} from '../src/shared/voice-contracts';
+import {
+  createLocalSpeechToTextAdapter,
+  createLocalTextToSpeechAdapter,
+} from '../src/main/speech/local-speech-adapter';
+import {
+  createLocalSpeechEngine,
+  normalizeLocalSpeechText,
+  type SherpaModule,
+} from '../src/main/speech/local-speech-engine';
+import { createVoiceSettingsStore } from '../src/main/voice/voice-settings-store';
 import {
   createOpenAiCompatibleSpeechToTextAdapter,
   createOpenAiCompatibleTextToSpeechAdapter,
@@ -21,6 +44,7 @@ import {
 } from '../src/main/speech/provider-speech-adapter';
 import {
   SpeechCapabilityUnavailableError,
+  SpeechProviderError,
   type SpeechAdapterOptions,
 } from '../src/main/speech/speech-adapter';
 
@@ -584,4 +608,236 @@ test('uses neutral default TTS voice parameters with provider overrides', async 
   assert.equal(requests[1].voice, 'calm-neutral');
   assert.equal(requests[1].speed, 0.9);
   assert.equal(requests[1].pitch, -2);
+});
+
+test('local speech presets default to am_michael and map to the bundled speaker table', () => {
+  assert.equal(LOCAL_SPEECH_VOICE_PRESETS.length, 54);
+  assert.equal(defaultLocalSpeechSettings().voice, 'am_michael');
+  assert.equal(defaultLocalSpeechSettings().enabled, true);
+  assert.equal(localSpeechVoiceSpeakerId('am_michael'), 16);
+  assert.equal(LOCAL_SPEECH_VOICE_PRESETS[16].id, 'am_michael');
+  assert.equal(localSpeechVoiceSpeakerId('af_heart'), 3);
+  assert.deepEqual(
+    localSpeechSettingsSchema.parse({ enabled: false, voice: 'bf_emma' }),
+    { enabled: false, voice: 'bf_emma' },
+  );
+  assert.throws(() =>
+    localSpeechSettingsSchema.parse({ enabled: true, voice: 'unknown_voice' }),
+  );
+});
+
+test('local voice settings store persists presets and falls back to defaults', async () => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'chanakya-voice-settings-'),
+  );
+  try {
+    const file = path.join(directory, 'voice-settings.json');
+    const store = createVoiceSettingsStore(file);
+    assert.deepEqual(await store.load(), {
+      enabled: true,
+      voice: 'am_michael',
+    });
+
+    await store.save({ enabled: true, voice: 'af_heart' });
+    const reloaded = createVoiceSettingsStore(file);
+    assert.deepEqual(await reloaded.load(), {
+      enabled: true,
+      voice: 'af_heart',
+    });
+    await assert.rejects(() =>
+      store.save({ enabled: true, voice: 'not-a-voice' as never }),
+    );
+
+    await fs.writeFile(file, '{broken json', 'utf8');
+    const corrupted = createVoiceSettingsStore(file);
+    assert.deepEqual(await corrupted.load(), {
+      enabled: true,
+      voice: 'am_michael',
+    });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('encodes and decodes 16-bit PCM WAV audio', () => {
+  const samples = new Float32Array([0, 0.5, -0.5, 1, -1]);
+  const wav = encodeWavPcm16(samples, 16_000);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+  const decoded = decodeWavPcm16(wav);
+  assert.equal(decoded.sampleRate, 16_000);
+  assert.equal(decoded.samples.length, samples.length);
+  for (let index = 0; index < samples.length; index += 1) {
+    assert.ok(Math.abs(decoded.samples[index] - samples[index]) < 0.0001);
+  }
+  assert.throws(
+    () => decodeWavPcm16(new Uint8Array([1, 2, 3, 4, 5])),
+    /Unsupported audio/,
+  );
+});
+
+test('local speech adapters forward audio and voice settings and map failures', async () => {
+  const wav = encodeWavPcm16(new Float32Array([0, 0.25]), 16_000);
+  let transcribed = 0;
+  const transcribeAdapter = createLocalSpeechToTextAdapter({
+    async transcribeWav(audio) {
+      transcribed += 1;
+      assert.deepEqual(audio, wav);
+      return '  hello local  ';
+    },
+  });
+  assert.equal(transcribeAdapter.capability, 'speech-to-text');
+  assert.deepEqual(await transcribeAdapter.transcribe({ audio: wav }), {
+    text: '  hello local  ',
+  });
+  assert.equal(transcribed, 1);
+  await assert.rejects(
+    () => transcribeAdapter.transcribe({ audio: new Uint8Array() }),
+    (error: unknown) =>
+      error instanceof SpeechProviderError &&
+      /no audio data/i.test(error.message),
+  );
+  const aborted = new AbortController();
+  aborted.abort();
+  await assert.rejects(
+    () => transcribeAdapter.transcribe({ audio: wav, signal: aborted.signal }),
+    /cancelled/i,
+  );
+  const failingAdapter = createLocalSpeechToTextAdapter({
+    async transcribeWav() {
+      throw new Error('model exploded');
+    },
+  });
+  await assert.rejects(
+    () => failingAdapter.transcribe({ audio: wav }),
+    (error: unknown) =>
+      error instanceof SpeechProviderError &&
+      /model exploded/.test(error.message),
+  );
+
+  const synthCalls: Array<{
+    text: string;
+    options: { voiceId: string; speed?: number };
+  }> = [];
+  const speechAdapter = createLocalTextToSpeechAdapter(
+    {
+      async synthesize(text, options) {
+        synthCalls.push({ text, options });
+        return { audio: wav, mimeType: 'audio/wav' };
+      },
+    },
+    { voiceId: 'bf_emma', speed: 0.95 },
+  );
+  assert.equal(speechAdapter.capability, 'text-to-speech');
+  const synthesized = await speechAdapter.synthesize({ text: 'Hello there' });
+  assert.equal(synthesized.mimeType, 'audio/wav');
+  assert.deepEqual(synthCalls[0], {
+    text: 'Hello there',
+    options: { voiceId: 'bf_emma', speed: 0.95 },
+  });
+  await assert.rejects(
+    () => speechAdapter.synthesize({ text: '   ' }),
+    /no text/i,
+  );
+});
+
+test('local speech engine wires bundled Moonshine and Kokoro models through sherpa', async () => {
+  const sttConfigs: unknown[] = [];
+  const ttsConfigs: unknown[] = [];
+  const generateRequests: Array<{
+    text: string;
+    sid: number;
+    speed: number;
+  }> = [];
+  const waveforms: Array<{ samples: Float32Array; sampleRate: number }> = [];
+  const fakeSherpa: SherpaModule = {
+    OfflineRecognizer: {
+      async createAsync(config) {
+        sttConfigs.push(config);
+        return {
+          createStream() {
+            return {
+              acceptWaveform(waveform) {
+                waveforms.push(waveform);
+              },
+            };
+          },
+          async decodeAsync() {
+            return { text: ' local transcript ' };
+          },
+        };
+      },
+    },
+    OfflineTts: {
+      async createAsync(config) {
+        ttsConfigs.push(config);
+        return {
+          async generateAsync(request) {
+            generateRequests.push(request);
+            return {
+              samples: new Float32Array([0, 0.5, -0.5]),
+              sampleRate: 24_000,
+            };
+          },
+        };
+      },
+    },
+  };
+  const engine = createLocalSpeechEngine({
+    modelsDir: '/bundled/speech',
+    numThreads: 2,
+    loadSherpa: () => fakeSherpa,
+  });
+
+  const input = encodeWavPcm16(new Float32Array([0, 0.25, -0.25]), 8_000);
+  assert.equal(await engine.transcribeWav(input), 'local transcript');
+  assert.equal(await engine.transcribeWav(input), 'local transcript');
+  assert.equal(sttConfigs.length, 1);
+  assert.equal(waveforms.length, 2);
+  assert.deepEqual(
+    {
+      encoder: (
+        sttConfigs[0] as {
+          modelConfig: { moonshine: { encoder: string; mergedDecoder: string } };
+        }
+      ).modelConfig.moonshine.encoder,
+      tokens: (sttConfigs[0] as { modelConfig: { tokens: string } }).modelConfig
+        .tokens,
+    },
+    {
+      encoder: path.join('/bundled/speech/stt/encoder_model.ort'),
+      tokens: path.join('/bundled/speech/stt/tokens.txt'),
+    },
+  );
+  assert.equal(waveforms[0].sampleRate, 8_000);
+  assert.equal(waveforms[0].samples.length, 3);
+
+  const result = await engine.synthesize('Hello local', {
+    voiceId: 'am_michael',
+  });
+  assert.equal(result.mimeType, 'audio/wav');
+  assert.equal(ttsConfigs.length, 1);
+  assert.deepEqual(generateRequests[0], {
+    text: 'Hello local',
+    sid: 16,
+    speed: 1,
+    enableExternalBuffer: false,
+  });
+  const decoded = decodeWavPcm16(result.audio);
+  assert.equal(decoded.sampleRate, 24_000);
+  assert.deepEqual([...decoded.samples].map((value) => Math.round(value * 2) / 2), [
+    0, 0.5, -0.5,
+  ]);
+  await engine.warmup();
+  assert.equal(sttConfigs.length, 1);
+  assert.equal(ttsConfigs.length, 1);
+});
+
+test('normalizes typographic punctuation and contractions missing from the bundled lexicon', () => {
+  assert.equal(
+    normalizeLocalSpeechText('  What\u2019s the plan \u2014 that\u2019ll work  '),
+    'What is the plan, that will work',
+  );
+  assert.equal(normalizeLocalSpeechText("That's fine."), 'That is fine.');
+  assert.equal(normalizeLocalSpeechText('That will work.'), 'That will work.');
 });

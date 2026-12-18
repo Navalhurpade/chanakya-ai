@@ -5,6 +5,7 @@ import {
   voiceCancelInputSchema,
   voiceCancelResultSchema,
   voiceChannels,
+  localSpeechSettingsSchema,
   voiceSynthesizeInputSchema,
   voiceSynthesizeResultSchema,
   voiceTranscribeInputSchema,
@@ -12,10 +13,12 @@ import {
 } from '../../shared/voice-contracts';
 import { assertTrustedSender } from '../provider-ipc';
 import type { VoiceService } from './voice-service';
+import type { VoiceSettingsStore } from './voice-settings-store';
 
 export function registerVoiceIpc(
   service: VoiceService,
   isTrustedSender: (senderId: number) => boolean,
+  settingsStore: VoiceSettingsStore,
 ) {
   const requestOwners = new Map<string, number>();
 
@@ -98,4 +101,18 @@ export function registerVoiceIpc(
       cancelled: service.cancel(input.requestId),
     });
   });
+
+  ipcMain.handle(voiceChannels.getLocalSettings, async (event) => {
+    assertTrustedVoiceSender(event, isTrustedSender);
+    return localSpeechSettingsSchema.parse(await settingsStore.load());
+  });
+
+  ipcMain.handle(
+    voiceChannels.saveLocalSettings,
+    async (event, rawInput: unknown) => {
+      assertTrustedVoiceSender(event, isTrustedSender);
+      const input = localSpeechSettingsSchema.parse(rawInput);
+      return localSpeechSettingsSchema.parse(await settingsStore.save(input));
+    },
+  );
 }

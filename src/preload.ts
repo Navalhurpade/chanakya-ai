@@ -30,6 +30,7 @@ import {
 } from './shared/chat-contracts';
 import type { DesktopApi } from './shared/desktop-api';
 import {
+  localSpeechSettingsSchema,
   voiceCancelInputSchema,
   voiceCancelResultSchema,
   voiceChannels,
@@ -210,6 +211,17 @@ const api: DesktopApi = {
       );
       return result.cancelled;
     },
+    getLocalSettings: async () =>
+      localSpeechSettingsSchema.parse(
+        await ipcRenderer.invoke(voiceChannels.getLocalSettings),
+      ),
+    saveLocalSettings: async (input) =>
+      localSpeechSettingsSchema.parse(
+        await ipcRenderer.invoke(
+          voiceChannels.saveLocalSettings,
+          localSpeechSettingsSchema.parse(input),
+        ),
+      ),
   },
   email: {
     sendDraft: async (input) =>

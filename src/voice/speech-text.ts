@@ -9,7 +9,7 @@ export type SpeechChunker = {
   reset(): void;
 };
 
-const DEFAULT_MIN_CHARS = 80;
+const DEFAULT_MIN_CHARS = 48;
 const DEFAULT_MAX_CHARS = 320;
 
 function decodeBasicEntities(value: string): string {
