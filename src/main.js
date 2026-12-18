@@ -38,6 +38,26 @@ if (started) {
   app.quit();
 }
 
+// Logs main-process network requests to the terminal (provider, search, MCP,
+// Google, and tool fetch calls) since renderer DevTools cannot see them.
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input, init) => {
+  const startedAt = Date.now();
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  try {
+    const response = await originalFetch(input, init);
+    console.log(`[network] ${method} ${url} -> ${response.status} (${Date.now() - startedAt}ms)`);
+    return response;
+  } catch (error) {
+    console.error(
+      `[network] ${method} ${url} -> failed (${Date.now() - startedAt}ms):`,
+      error instanceof Error ? error.message : error,
+    );
+    throw error;
+  }
+};
+
 const EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:']);
 
 // Opens web links in the user's default browser and ignores anything else
