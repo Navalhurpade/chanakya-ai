@@ -145,5 +145,7 @@ vite.config.ts.timestamp-*
 # Electron-Forge
 out/
 
+# Local speech models fetched by scripts/fetch-speech-models.mjs
+/resources/speech/
 
 skills/*

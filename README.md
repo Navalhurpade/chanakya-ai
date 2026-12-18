@@ -33,7 +33,7 @@ Optional speech capabilities are configured separately per provider and never as
 - **Speech-to-text** can be enabled independently with its own model identifier, optional `/audio/transcriptions`-style endpoint override, and request parameters.
 - **Text-to-speech** can be enabled independently with its own model identifier, optional `/audio/speech`-style endpoint override, and request parameters.
 
-By default speech capabilities reuse the provider's base URL, API key, and custom headers. Each provider card and provider form can test speech-to-text and text-to-speech independently; unavailable capabilities explain the failure instead of falling back to the chat endpoint. By default speech runs locally and offline with models bundled in the application package: Moonshine v2 Base English for speech-to-text, Kokoro-82M int8 for text-to-speech, and the `sherpa-onnx` native runtime. No model downloads or Python installation are required. The local voice defaults to `am_michael` (American English, male) and can be changed between the 54 bundled Kokoro presets in **Settings → Voice**. Local speech can be disabled there to fall back to the speech capabilities configured on the selected provider. Cloud speech capabilities are configured per provider, and unavailable capabilities explain the failure instead of falling back to the chat endpoint. Speech uses reusable main-process adapters, and cloud speech credentials remain in the main process.
+By default speech capabilities reuse the provider's base URL, API key, and custom headers. Each provider card and provider form can test speech-to-text and text-to-speech independently; unavailable capabilities explain the failure instead of falling back to the chat endpoint. By default speech runs locally and offline with models bundled in the application package: Moonshine v2 Base English for speech-to-text, Kokoro-82M int8 for text-to-speech, and the `sherpa-onnx` native runtime. Model files are not stored in Git; a pre-script fetches them from the official `sherpa-onnx` releases into the ignored `resources/speech/` directory before local runs and packaging. No model downloads or Python installation are required at runtime. The local voice defaults to `am_michael` (American English, male) and can be changed between the 54 bundled Kokoro presets in **Settings → Voice**. Local speech can be disabled there to fall back to the speech capabilities configured on the selected provider. Cloud speech capabilities are configured per provider, and unavailable capabilities explain the failure instead of falling back to the chat endpoint. Speech uses reusable main-process adapters, and cloud speech credentials remain in the main process.
 
 Audio models are configured independently. Enabling a capability defaults its model identifier to `auto`, and it can be changed to a specific model such as `neural-tts` or `whisper-1`. Text-to-speech requests use a neutral, measured default voice (`alloy`, speed `0.95`); providers that support additional fields can override them through the capability's request parameters (for example `voice`, `speed`, or `pitch`). Speech credentials stay in the main process; the renderer sends audio through validated `voice:transcribe`, `voice:synthesize`, and `voice:cancel` IPC channels.
 
@@ -209,6 +209,8 @@ npm install
 npm start
 ```
 
+On the first run, the `prestart` script downloads the Moonshine and Kokoro speech models (about 245 MB total) into `resources/speech/`. Existing files whose checksums match are reused without downloading. The same check runs automatically before `build`, `package`, `make`, and `release`. Run `npm run fetch-models` to prefetch the models manually.
+
 3. Open **Settings** in the app.
 4. Add an AI provider, API key, and model name.
 5. Optionally add and enable a web search endpoint.
@@ -249,6 +251,7 @@ If Google returns an expired or revoked grant, the affected Workspace service is
 
 ```bash
 npm start          # Run the Electron app in development mode
+npm run fetch-models # Prefetch speech models into ignored resources/speech/
 npm run typecheck  # Run the TypeScript compiler without emitting files
 npm run lint       # Run oxlint and formatting checks
 npm run lint:fix   # Apply lint fixes and formatting
