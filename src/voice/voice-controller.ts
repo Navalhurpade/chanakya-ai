@@ -79,6 +79,7 @@ export type VoiceController = {
     speak: boolean;
   }): void;
   appendAssistantDelta(delta: string): void;
+  flushAssistantSpeech(): void;
   finishAssistantResponse(reason: AssistantResponseFinishReason): void;
   dispose(): void;
 };
@@ -731,6 +732,15 @@ export function createVoiceController(
     if (chunks.length > 0) enqueueSpeechChunks(chunks);
   }
 
+  // Speak whatever narration has streamed so far at a natural pause (for
+  // example before the agent blocks on a tool call) instead of holding short
+  // sentences until more text arrives.
+  function flushAssistantSpeech() {
+    if (disposed || !responseInProgress || !responseSpeak) return;
+    const chunks = speechChunker.flush();
+    if (chunks.length > 0) enqueueSpeechChunks(chunks);
+  }
+
   function finishAssistantResponse(reason: AssistantResponseFinishReason) {
     if (disposed || !responseInProgress) return;
     responseInProgress = false;
@@ -833,6 +843,7 @@ export function createVoiceController(
 
     prepareAssistantResponse,
     appendAssistantDelta,
+    flushAssistantSpeech,
     finishAssistantResponse,
 
     dispose() {

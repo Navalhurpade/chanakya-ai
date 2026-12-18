@@ -1,6 +1,8 @@
 export type SpeechChunkerOptions = {
   minChars?: number;
   maxChars?: number;
+  firstChunkMinChars?: number;
+  firstChunkMaxChars?: number;
 };
 
 export type SpeechChunker = {
@@ -11,6 +13,11 @@ export type SpeechChunker = {
 
 const DEFAULT_MIN_CHARS = 48;
 const DEFAULT_MAX_CHARS = 320;
+// Streaming responses should start speaking as soon as the first sentence is
+// ready. Later chunks can stay larger to keep synthesized audio flowing
+// without frequent gaps.
+const DEFAULT_FIRST_CHUNK_MIN_CHARS = 12;
+const DEFAULT_FIRST_CHUNK_MAX_CHARS = 120;
 
 function decodeBasicEntities(value: string): string {
   return value
@@ -120,6 +127,16 @@ function findLastSentenceBoundary(text: string, limit: number): number {
   return boundary;
 }
 
+function findLastClauseBoundary(text: string, limit: number): number {
+  const max = Math.min(text.length, limit);
+  for (let index = max - 1; index > 0; index -= 1) {
+    if (!'[,;:\u2013\u2014]'.includes(text[index])) continue;
+    const next = text[index + 1];
+    if (next === undefined || /\s/.test(next)) return index + 1;
+  }
+  return 0;
+}
+
 function findLastWhitespace(text: string, limit: number): number {
   const max = Math.min(text.length, limit);
   for (let index = max - 1; index > 0; index -= 1) {
@@ -133,8 +150,20 @@ function createSpeechChunkerWithOptions(
 ): SpeechChunker {
   const minChars = options.minChars ?? DEFAULT_MIN_CHARS;
   const maxChars = Math.max(options.maxChars ?? DEFAULT_MAX_CHARS, minChars);
+  const firstChunkMinChars = Math.min(
+    options.firstChunkMinChars ?? DEFAULT_FIRST_CHUNK_MIN_CHARS,
+    minChars,
+  );
+  const firstChunkMaxChars = Math.min(
+    Math.max(
+      options.firstChunkMaxChars ?? DEFAULT_FIRST_CHUNK_MAX_CHARS,
+      firstChunkMinChars,
+    ),
+    maxChars,
+  );
   let rawRemainder = '';
   let pendingSpeech = '';
+  let emittedChunk = false;
 
   function findRawBoundary(flush: boolean): number {
     if (flush) return rawRemainder.length;
@@ -228,20 +257,33 @@ function createSpeechChunkerWithOptions(
     const chunks: string[] = [];
     let text = pendingSpeech;
     while (text.length > 0) {
-      if (!force && text.length < minChars) break;
-      let end = Math.min(text.length, maxChars);
+      const isFirstChunk = !emittedChunk && chunks.length === 0;
+      const threshold = isFirstChunk ? firstChunkMinChars : minChars;
+      const limit = isFirstChunk ? firstChunkMaxChars : maxChars;
+      if (!force && text.length < threshold) break;
+      let end = Math.min(text.length, limit);
       if (end < text.length) {
-        const sentenceBoundary = findLastSentenceBoundary(text, maxChars);
-        if (sentenceBoundary >= Math.min(minChars, maxChars)) {
+        const sentenceBoundary = findLastSentenceBoundary(text, limit);
+        if (sentenceBoundary >= Math.min(threshold, limit)) {
           end = sentenceBoundary;
         } else {
-          const whitespace = findLastWhitespace(text, maxChars);
-          end = whitespace > 0 ? whitespace : maxChars;
+          const clauseBoundary = isFirstChunk
+            ? findLastClauseBoundary(text, limit)
+            : 0;
+          if (clauseBoundary >= Math.min(threshold, limit)) {
+            end = clauseBoundary;
+          } else {
+            const whitespace = findLastWhitespace(text, limit);
+            end = whitespace > 0 ? whitespace : limit;
+          }
         }
       }
       const chunk = text.slice(0, end).trim();
       text = text.slice(end).trim();
-      if (chunk) chunks.push(chunk);
+      if (chunk) {
+        chunks.push(chunk);
+        emittedChunk = true;
+      }
       if (!force && text.length < minChars) break;
     }
     pendingSpeech = text;
@@ -262,6 +304,7 @@ function createSpeechChunkerWithOptions(
     reset() {
       rawRemainder = '';
       pendingSpeech = '';
+      emittedChunk = false;
     },
   };
 }

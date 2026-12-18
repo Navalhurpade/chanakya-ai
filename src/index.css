@@ -6063,179 +6063,704 @@ textarea:focus-visible {
   background: #ff6d63;
   animation: voice-recording-pulse 1s ease-in-out infinite;
 }
-.voice-session-bar {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-  margin-bottom: 8px;
-  padding: 8px 10px;
-  border: 1px solid rgba(218, 239, 226, 0.12);
-  border-radius: 10px;
-  background: rgba(17, 22, 19, 0.86);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
-  font-size: 10px;
+
+/* Ambient aura field sits between the page background and the app shell so
+   it glows through the workspace without softening text contrast. */
+.app-shell {
+  position: relative;
+  z-index: 1;
 }
-.voice-session-status {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 180px;
-  align-items: center;
-  gap: 8px;
+.voice-aura-field {
+  --aura-primary: var(--accent);
+  --aura-secondary: color-mix(in oklab, var(--accent) 58%, #ff7ad9);
+  --aura-tertiary: color-mix(in oklab, var(--accent) 56%, #52d9ff);
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.75s ease;
 }
-.voice-status-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
+.voice-aura-field.active {
+  opacity: 0.58;
+}
+.voice-aura-field.active.continuous {
+  opacity: 1;
+}
+.voice-aura-scene {
+  position: absolute;
+  inset: -8%;
+  transform: scale(calc(1 + var(--voice-level, 0) * 0.05));
+  transition: transform 0.22s ease-out;
+  will-change: transform;
+}
+.voice-aura-plume {
+  position: absolute;
+  display: block;
   border-radius: 50%;
-  background: #66736b;
+  will-change: transform, opacity;
 }
-.voice-session-bar.state-listening .voice-status-dot {
-  background: #58d69b;
-  box-shadow: 0 0 0 4px rgba(40, 215, 141, 0.12);
+.voice-aura-plume.aura-primary {
+  bottom: -34vmax;
+  left: 11vw;
+  width: 62vmax;
+  height: 62vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--aura-primary) 72%, transparent) 0%,
+    color-mix(in oklab, var(--aura-primary) 28%, transparent) 36%,
+    transparent 68%
+  );
+  opacity: calc(0.3 + var(--voice-energy, 0.5) * 0.3);
+  animation: voice-aura-drift-a 24s ease-in-out infinite alternate;
 }
-.voice-session-bar.state-recording .voice-status-dot {
-  background: #ff6d63;
-  box-shadow: 0 0 0 4px rgba(255, 109, 99, 0.13);
-  animation: voice-recording-pulse 1s ease-in-out infinite;
+.voice-aura-plume.aura-secondary {
+  right: -8vw;
+  bottom: -30vmax;
+  width: 58vmax;
+  height: 58vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--aura-secondary) 66%, transparent) 0%,
+    color-mix(in oklab, var(--aura-secondary) 24%, transparent) 38%,
+    transparent 68%
+  );
+  opacity: calc(0.24 + var(--voice-energy, 0.5) * 0.26);
+  animation: voice-aura-drift-b 30s ease-in-out infinite alternate;
 }
-.voice-session-bar.state-transcribing .voice-status-dot {
-  background: #e5b86a;
-  box-shadow: 0 0 0 4px rgba(229, 184, 106, 0.12);
+.voice-aura-plume.aura-tertiary {
+  top: -38vmax;
+  left: 34vw;
+  width: 52vmax;
+  height: 52vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in oklab, var(--aura-tertiary) 56%, transparent) 0%,
+    color-mix(in oklab, var(--aura-tertiary) 20%, transparent) 38%,
+    transparent 68%
+  );
+  opacity: calc(0.2 + var(--voice-energy, 0.5) * 0.24);
+  animation: voice-aura-drift-c 34s ease-in-out infinite alternate;
 }
-.voice-session-bar.state-thinking .voice-status-dot {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+.voice-aura-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 50% 100%,
+    color-mix(in oklab, var(--aura-primary) 10%, transparent),
+    transparent 58%
+  );
+  opacity: calc(0.45 + var(--voice-energy, 0.5) * 0.35);
+  transition: opacity 0.4s ease;
 }
-.voice-session-bar.state-speaking .voice-status-dot {
-  background: #7cc8ff;
-  box-shadow: 0 0 0 4px rgba(124, 200, 255, 0.13);
+.voice-aura-field.state-error .voice-aura-plume {
+  filter: saturate(0.45);
+  opacity: 0.14;
 }
-.voice-session-bar.state-error .voice-status-dot {
-  background: #e07b72;
-  box-shadow: 0 0 0 4px rgba(224, 123, 114, 0.13);
+.voice-aura-field.state-error .voice-aura-veil {
+  opacity: 0.2;
 }
-.voice-session-copy {
+.voice-aura-field.state-speaking .voice-aura-veil {
+  opacity: 0.92;
+}
+.voice-aura-field.state-thinking .voice-aura-scene {
+  transform: scale(calc(0.97 + var(--voice-level, 0) * 0.05));
+}
+@keyframes voice-aura-drift-a {
+  0% {
+    transform: translate3d(-3%, 2%, 0) scale(0.92);
+  }
+  50% {
+    transform: translate3d(4%, -5%, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-1%, -2%, 0) scale(0.98);
+  }
+}
+@keyframes voice-aura-drift-b {
+  0% {
+    transform: translate3d(4%, 3%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-4%, -4%, 0) scale(0.94);
+  }
+  100% {
+    transform: translate3d(2%, -1%, 0) scale(1.02);
+  }
+}
+@keyframes voice-aura-drift-c {
+  0% {
+    transform: translate3d(-2%, -2%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(0.94);
+  }
+  100% {
+    transform: translate3d(0, 2%, 0) scale(1.06);
+  }
+}
+
+/* The floating voice deck. */
+.voice-deck-shell {
+  container-type: inline-size;
+  position: relative;
+  z-index: 2;
+  margin-bottom: 9px;
+}
+.voice-deck {
+  --aura-primary: var(--accent);
+  --aura-secondary: color-mix(in oklab, var(--accent) 58%, #ff7ad9);
+  --aura-tertiary: color-mix(in oklab, var(--accent) 56%, #52d9ff);
+  position: relative;
   display: flex;
   min-width: 0;
+  align-items: center;
+  gap: 13px;
+  padding: 11px 13px 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 18px;
+  color: var(--text);
+  background:
+    linear-gradient(
+        135deg,
+        rgba(15, 19, 25, 0.8),
+        rgba(11, 15, 20, 0.68)
+      )
+      padding-box,
+    linear-gradient(
+        120deg,
+        color-mix(in oklab, var(--aura-primary) 55%, transparent),
+        rgba(255, 255, 255, 0.13) 46%,
+        color-mix(in oklab, var(--aura-tertiary) 42%, transparent)
+      )
+      border-box;
+  box-shadow:
+    0 16px 42px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 34px color-mix(in oklab, var(--aura-primary) 12%, transparent);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  animation: voice-deck-enter 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.voice-deck.compact {
+  padding: 8px 11px 8px 9px;
+  border-radius: 15px;
+  gap: 11px;
+}
+@keyframes voice-deck-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.voice-aura-orb {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+}
+.voice-deck.compact .voice-aura-orb {
+  width: 42px;
+  height: 42px;
+}
+.voice-orb-halo {
+  position: absolute;
+  inset: -18px;
+  z-index: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--aura-primary) 46%, transparent) 0%,
+    color-mix(in oklab, var(--aura-secondary) 17%, transparent) 44%,
+    transparent 70%
+  );
+  filter: blur(9px);
+  opacity: calc(0.5 + var(--voice-energy, 0.5) * 0.36);
+  transform: scale(calc(0.9 + var(--voice-level, 0) * 0.18));
+  transition:
+    opacity 0.35s ease,
+    transform 0.2s ease-out;
+}
+.voice-orb-ripple {
+  position: absolute;
+  z-index: 1;
+  inset: 1px;
+  border: 1px solid color-mix(in oklab, var(--aura-primary) 52%, transparent);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+.voice-deck.state-listening .voice-orb-ripple.ripple-one {
+  animation: voice-orb-breathe 3.4s ease-out infinite;
+}
+.voice-deck.state-recording .voice-orb-ripple.ripple-one {
+  border-color: color-mix(in oklab, #ff8a80 60%, transparent);
+  animation: voice-orb-breathe 1.8s ease-out infinite;
+}
+.voice-deck.state-thinking .voice-orb-ripple.ripple-one {
+  animation: voice-orb-breathe 2.6s ease-out infinite;
+}
+.voice-deck.state-thinking .voice-orb-ripple.ripple-two {
+  animation: voice-orb-breathe 2.6s ease-out infinite;
+  animation-delay: 1.3s;
+}
+.voice-deck.state-transcribing .voice-orb-ripple.ripple-one {
+  border-color: color-mix(in oklab, var(--aura-tertiary) 60%, transparent);
+  animation: voice-orb-breathe 1.5s ease-out infinite;
+}
+.voice-deck.state-speaking .voice-orb-ripple.ripple-one {
+  animation: voice-orb-ripple 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+.voice-deck.state-speaking .voice-orb-ripple.ripple-two {
+  animation: voice-orb-ripple 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  animation-delay: 0.95s;
+}
+@keyframes voice-orb-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+@keyframes voice-orb-breathe {
+  0% {
+    transform: scale(1);
+    opacity: 0.36;
+  }
+  100% {
+    transform: scale(1.62);
+    opacity: 0;
+  }
+}
+.voice-orb-body {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 34% 28%,
+    color-mix(in oklab, var(--aura-primary) 48%, #ffffff 8%),
+    color-mix(in oklab, var(--aura-primary) 26%, #070b12) 58%,
+    #070b12 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 0 16px rgba(0, 0, 0, 0.42),
+    0 0 22px color-mix(in oklab, var(--aura-primary) 42%, transparent);
+  transform: scale(calc(1 + var(--voice-level, 0) * 0.08));
+  transition:
+    transform 0.18s ease-out,
+    box-shadow 0.4s ease;
+}
+.voice-deck.state-speaking .voice-orb-body {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 0 16px rgba(0, 0, 0, 0.36),
+    0 0 34px color-mix(in oklab, var(--aura-secondary) 48%, transparent);
+}
+.voice-deck.state-error .voice-aura-orb {
+  filter: grayscale(0.55) saturate(0.7);
+  opacity: 0.78;
+}
+.voice-orb-swirl {
+  position: absolute;
+  inset: -24%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    var(--aura-primary) 46deg,
+    var(--aura-secondary) 126deg,
+    transparent 188deg,
+    var(--aura-tertiary) 252deg,
+    var(--aura-primary) 318deg,
+    transparent 360deg
+  );
+  filter: blur(6px);
+  opacity: 0.92;
+  animation: voice-orb-spin 10s linear infinite;
+}
+.voice-deck.compact .voice-orb-swirl {
+  filter: blur(4px);
+}
+@keyframes voice-orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.voice-orb-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(5px);
+  opacity: 0.85;
+  mix-blend-mode: screen;
+}
+.voice-deck.compact .voice-orb-blob {
+  filter: blur(3px);
+}
+.voice-orb-blob.blob-one {
+  top: 10%;
+  left: -6%;
+  width: 54%;
+  height: 54%;
+  background: radial-gradient(circle, var(--aura-secondary), transparent 70%);
+  animation: voice-orb-blob-a 7s ease-in-out infinite alternate;
+}
+.voice-orb-blob.blob-two {
+  top: -8%;
+  right: -4%;
+  width: 46%;
+  height: 46%;
+  background: radial-gradient(circle, var(--aura-tertiary), transparent 70%);
+  animation: voice-orb-blob-b 9s ease-in-out infinite alternate;
+}
+.voice-orb-blob.blob-three {
+  bottom: -34%;
+  left: 20%;
+  width: 64%;
+  height: 64%;
+  background: radial-gradient(circle, var(--aura-primary), transparent 70%);
+  animation: voice-orb-blob-c 8s ease-in-out infinite alternate;
+}
+@keyframes voice-orb-blob-a {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.92);
+  }
+  to {
+    transform: translate3d(16%, 10%, 0) scale(1.12);
+  }
+}
+@keyframes voice-orb-blob-b {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.04);
+  }
+  to {
+    transform: translate3d(-14%, 18%, 0) scale(0.9);
+  }
+}
+@keyframes voice-orb-blob-c {
+  from {
+    transform: translate3d(0, 4%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(8%, -12%, 0) scale(0.9);
+  }
+}
+.voice-orb-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle at 30% 24%,
+      rgba(255, 255, 255, 0.46),
+      transparent 34%
+    ),
+    linear-gradient(
+      140deg,
+      transparent 54%,
+      rgba(255, 255, 255, 0.14) 70%,
+      transparent 82%
+    );
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+.voice-deck-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 150px;
   flex-direction: column;
   gap: 2px;
 }
-.voice-session-copy strong {
-  color: #e3ece5;
-  font-size: 10px;
+.voice-deck-heading {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.voice-deck-state {
+  color: var(--text);
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.1px;
+  line-height: 1.25;
 }
-.voice-session-copy span {
-  color: #7f8c83;
-  font-size: 9px;
-  line-height: 1.35;
+.voice-deck.compact .voice-deck-state {
+  font-size: 12.5px;
 }
-.voice-session-bar.state-error .voice-session-copy span {
+.voice-deck-transcript {
+  display: -webkit-box;
+  margin: 1px 0 0;
+  overflow: hidden;
+  color: color-mix(in oklab, var(--text) 86%, var(--aura-secondary));
+  font-size: 12px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.voice-deck.compact .voice-deck-transcript {
+  font-size: 11px;
+}
+.voice-deck-detail {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+.voice-deck.compact .voice-deck-detail {
+  font-size: 9.5px;
+}
+.voice-deck.state-error .voice-deck-detail {
   color: #e3aaa3;
 }
-.voice-waveform {
+.voice-deck-side {
   display: flex;
-  height: 24px;
   flex: 0 0 auto;
   align-items: center;
-  gap: 3px;
+  gap: 11px;
 }
-.voice-waveform span {
-  display: block;
-  width: 3px;
-  height: 4px;
-  border-radius: 2px;
-  background: #58655d;
-  transition: height 0.12s ease;
-}
-.voice-waveform.active span {
-  background: var(--accent);
-}
-.voice-session-bar.state-recording .voice-waveform.active span {
-  background: #ff8a80;
-}
-.voice-session-bar.state-speaking .voice-waveform.active span {
-  height: 12px;
-  background: #7cc8ff;
-  animation: voice-wave-pulse 0.9s ease-in-out infinite;
-  animation-delay: var(--voice-bar-delay, 0ms);
-}
-.voice-transcript-preview {
-  min-width: 0;
-  flex: 1 1 140px;
-  overflow: hidden;
-  color: #aebcb2;
-  font-size: 9px;
-  font-style: italic;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.voice-session-actions {
+.voice-deck-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-left: auto;
+  gap: 5px;
 }
-.voice-action-button {
-  padding: 4px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  color: #cbd6ce;
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 9px;
+.voice-spectrum {
+  display: flex;
+  width: 88px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+}
+.voice-deck.compact .voice-spectrum {
+  width: 58px;
+  height: 20px;
+}
+.voice-spectrum span {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    to top,
+    var(--aura-tertiary),
+    var(--aura-primary) 55%,
+    var(--aura-secondary)
+  );
+  opacity: 0.86;
+  transform: scaleY(calc(0.12 + var(--voice-level, 0) * var(--bar-weight) * 0.9));
+  transform-origin: center;
+  transition:
+    transform 0.14s linear,
+    opacity 0.3s ease;
+}
+.voice-deck.compact .voice-spectrum span {
+  width: 1.5px;
+}
+.voice-deck.state-listening .voice-spectrum span,
+.voice-deck.state-recording .voice-spectrum span {
+  animation: voice-bar-listen 1.15s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -86ms);
+}
+.voice-deck.state-recording .voice-spectrum span {
+  background: linear-gradient(to top, #ffb86b, #ff7d8d 55%, #ffd0a1);
+}
+.voice-deck.state-transcribing .voice-spectrum span {
+  transform: scaleY(0.22);
+  animation: voice-bar-think 1.5s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -70ms);
+}
+.voice-deck.state-thinking .voice-spectrum span {
+  animation: voice-bar-think 1.7s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -110ms);
+}
+.voice-deck.state-speaking .voice-spectrum span {
+  animation: voice-bar-speak 1.05s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i) * -58ms);
+  opacity: 0.95;
+}
+.voice-deck.state-error .voice-spectrum span {
+  transform: scaleY(0.1);
+  opacity: 0.3;
+}
+@keyframes voice-bar-listen {
+  from {
+    transform: scaleY(
+      calc(0.08 + var(--voice-level, 0) * var(--bar-weight) * 0.55)
+    );
+  }
+  to {
+    transform: scaleY(
+      calc(0.2 + var(--voice-level, 0) * var(--bar-weight) * 1.1)
+    );
+  }
+}
+@keyframes voice-bar-think {
+  from {
+    transform: scaleY(calc(0.14 + var(--bar-weight) * 0.08));
+  }
+  to {
+    transform: scaleY(calc(0.2 + var(--bar-weight) * 0.36));
+  }
+}
+@keyframes voice-bar-speak {
+  from {
+    transform: scaleY(calc(0.18 + var(--bar-weight) * 0.16));
+  }
+  to {
+    transform: scaleY(calc(0.28 + var(--bar-weight) * 0.72));
+  }
+}
+.voice-deck-button {
+  padding: 5px 10px;
+  border: 1px solid color-mix(in oklab, var(--aura-primary) 32%, rgba(255, 255, 255, 0.14));
+  border-radius: 999px;
+  color: #e4ebf0;
+  background: color-mix(in oklab, var(--aura-primary) 9%, rgba(255, 255, 255, 0.03));
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
 }
-.voice-action-button:hover {
+.voice-deck-button:hover {
+  border-color: color-mix(in oklab, var(--aura-primary) 55%, rgba(255, 255, 255, 0.2));
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in oklab, var(--aura-primary) 18%, rgba(255, 255, 255, 0.05));
 }
-.voice-action-button.stop {
-  border-color: rgba(207, 89, 98, 0.35);
-  color: #f0b3ad;
-  background: rgba(207, 89, 98, 0.08);
+.voice-deck-button.stop {
+  border-color: rgba(224, 123, 142, 0.32);
+  color: #f0bcc1;
+  background: rgba(207, 89, 108, 0.09);
 }
-.voice-action-button.stop:hover {
-  background: rgba(207, 89, 98, 0.16);
+.voice-deck-button.stop:hover {
+  border-color: rgba(224, 123, 142, 0.52);
+  background: rgba(207, 89, 108, 0.18);
 }
-@keyframes voice-recording-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
+.voice-deck-button:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--aura-primary) 70%, transparent);
+  outline-offset: 2px;
+}
+@container (max-width: 520px) {
+  .voice-deck {
+    gap: 11px;
   }
-  50% {
-    opacity: 1;
-  }
-}
-@keyframes voice-wave-pulse {
-  0%,
-  100% {
-    height: 4px;
-  }
-  50% {
-    height: 16px;
+  .voice-spectrum {
+    width: 58px;
   }
 }
-[data-theme='light'] .voice-session-bar {
-  border-color: var(--line);
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.06);
+@container (max-width: 430px) {
+  .voice-deck {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .voice-deck-copy {
+    flex-basis: 180px;
+    padding-top: 2px;
+  }
+  .voice-deck-side {
+    width: 100%;
+    justify-content: space-between;
+    padding-left: 53px;
+  }
+  .voice-deck.compact .voice-deck-side {
+    padding-left: 53px;
+  }
+  .voice-spectrum {
+    display: none;
+  }
+  .voice-deck-actions {
+    margin-left: auto;
+  }
 }
-[data-theme='light'] .voice-session-copy strong {
+[data-theme='light'] .voice-aura-field.active {
+  opacity: 0.46;
+}
+[data-theme='light'] .voice-aura-field.active.continuous {
+  opacity: 0.82;
+}
+[data-theme='light'] .voice-aura-veil {
+  background: radial-gradient(
+    ellipse at 50% 100%,
+    color-mix(in oklab, var(--aura-primary) 8%, transparent),
+    transparent 58%
+  );
+}
+[data-theme='light'] .voice-deck {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.84), rgba(248, 250, 255, 0.72))
+      padding-box,
+    linear-gradient(
+        120deg,
+        color-mix(in oklab, var(--aura-primary) 42%, transparent),
+        rgba(255, 255, 255, 0.7) 46%,
+        color-mix(in oklab, var(--aura-tertiary) 34%, transparent)
+      )
+      border-box;
+  box-shadow:
+    0 16px 42px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 0 30px color-mix(in oklab, var(--aura-primary) 8%, transparent);
+}
+[data-theme='light'] .voice-deck-state {
   color: #1f2924;
 }
-[data-theme='light'] .voice-session-copy span {
-  color: #66736b;
+[data-theme='light'] .voice-deck-detail {
+  color: #5f6d64;
 }
-[data-theme='light'] .voice-transcript-preview {
-  color: #4d5b53;
+[data-theme='light'] .voice-deck-transcript {
+  color: color-mix(in oklab, #1f2924 88%, var(--aura-primary));
 }
-[data-theme='light'] .voice-action-button {
-  color: #34423a;
-  background: rgba(0, 0, 0, 0.02);
+[data-theme='light'] .voice-deck-button {
+  border-color: color-mix(in oklab, var(--aura-primary) 26%, rgba(0, 0, 0, 0.12));
+  color: #2d3a33;
+  background: color-mix(in oklab, var(--aura-primary) 6%, rgba(255, 255, 255, 0.6));
+}
+[data-theme='light'] .voice-deck-button:hover {
+  border-color: color-mix(in oklab, var(--aura-primary) 42%, rgba(0, 0, 0, 0.16));
+  color: #17211c;
+  background: color-mix(in oklab, var(--aura-primary) 12%, rgba(255, 255, 255, 0.75));
+}
+[data-theme='light'] .voice-deck.state-error .voice-deck-detail {
+  color: #a13d36;
 }
 [data-theme='light'] .voice-mic-button.recording {
   color: #b3261e;
   background: rgba(179, 38, 30, 0.1);
+}
+[data-reduce-motion='true'] .voice-orb-ripple,
+[data-reduce-motion='true'] .voice-aura-veil {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-aura-plume,
+  .voice-orb-swirl,
+  .voice-orb-blob,
+  .voice-spectrum span,
+  .voice-orb-ripple {
+    animation: none !important;
+  }
+  .voice-deck {
+    animation: none;
+  }
 }

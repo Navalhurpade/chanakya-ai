@@ -176,7 +176,11 @@ test('speech text strips Markdown, code blocks, links, and URLs before speaking'
 });
 
 test('streaming speech chunker splits at sentences, waits for enough text, and flushes safely', () => {
-  const chunker = createSpeechChunker({ minChars: 60, maxChars: 120 });
+  const chunker = createSpeechChunker({
+    minChars: 60,
+    maxChars: 120,
+    firstChunkMinChars: 60,
+  });
   const first = chunker.push('Short opening sentence. ');
   assert.deepEqual(first, []);
   const second = chunker.push(
@@ -208,6 +212,38 @@ test('streaming speech chunker splits at sentences, waits for enough text, and f
   assert.match(joinedCode, /Before the code\./);
   assert.match(joinedCode, /After the code sentence\./);
   assert.doesNotMatch(joinedCode, /const hidden/);
+});
+
+test('streaming speech chunker emits the first sentence promptly, then batches later sentences', () => {
+  const chunker = createSpeechChunker();
+  assert.deepEqual(chunker.push('Quick update on the task. '), [
+    'Quick update on the task.',
+  ]);
+
+  assert.deepEqual(chunker.push('Now I am checking the relevant files. '), []);
+  const batched = chunker.push(
+    'This sentence pushes the running narration over the minimum chunk size. ',
+  );
+  assert.equal(batched.length, 1);
+  assert.match(
+    batched[0],
+    /^Now I am checking the relevant files\. This sentence/,
+  );
+
+  const longFirstSentence =
+    'Alright, let me take a look at the voice pipeline first, then I will trace how streaming speech chunks are queued and played back for each response.';
+  const promptFirst = createSpeechChunker({
+    minChars: 20,
+    maxChars: 200,
+    firstChunkMaxChars: 90,
+  });
+  const promptChunks = promptFirst.push(`${longFirstSentence} `);
+  assert.ok(promptChunks.length >= 1);
+  assert.match(promptChunks[0], /first,$/);
+  assert.equal(
+    [...promptChunks, ...promptFirst.flush()].join(' '),
+    longFirstSentence,
+  );
 });
 
 test('energy VAD endpoints speech, ignores short noise, and discards too-short blips', () => {
@@ -1151,8 +1187,6 @@ test('continuous conversation transitions Listening to Transcribing to Thinking 
   assert.equal(controller.getSnapshot().state, 'thinking');
   assert.equal(instance.paused, 1);
 
-  const response =
-    'Here is the short answer. This second sentence is long enough to trigger a spoken synthesis request.';
   controller.appendAssistantDelta('Here is the short answer. ');
   controller.appendAssistantDelta(
     'This second sentence is long enough to trigger a spoken synthesis request.',
@@ -1160,9 +1194,14 @@ test('continuous conversation transitions Listening to Transcribing to Thinking 
   controller.finishAssistantResponse('completed');
   await waitFor(() => controller.getSnapshot().state === 'speaking');
   assert.equal(playCalls.length, 1);
-  assert.equal(synthTexts.join(' '), response);
+  assert.deepEqual(synthTexts, [
+    'Here is the short answer.',
+    'This second sentence is long enough to trigger a spoken synthesis request.',
+  ]);
 
   playDeferreds[0].resolve();
+  await waitFor(() => playCalls.length === 2);
+  playDeferreds[1].resolve();
   await waitFor(() => controller.getSnapshot().state === 'listening');
   assert.equal(instance.resumed, 1);
   assert.equal(controller.getSnapshot().continuous, true);
@@ -1379,6 +1418,49 @@ test('voice transcripts submitted through the existing agent pipeline preserve A
     assert.ok(eventTypes.includes('message-started'));
     assert.ok(eventTypes.includes('message-completed'));
   }
+});
+
+test('flushAssistantSpeech speaks narration while the response is still streaming', async () => {
+  const synthTexts: string[] = [];
+  const plays: number[] = [];
+  const playGate = deferred<void>();
+  const controller = createVoiceController({
+    createRecorder: createRecorderFactory().factory,
+    transcribe: async () => ({ text: 'unused' }),
+    getSpeechInputError: () => null,
+    onPushToTalkTranscript: () => {},
+    submitContinuousTranscript: async () => {},
+    cancelGeneration: async () => {},
+    synthesize: async ({ text }) => {
+      synthTexts.push(text);
+      return { audio: new Uint8Array([1]), mimeType: 'audio/wav' };
+    },
+    playAudio: async () => {
+      plays.push(1);
+      await playGate.promise;
+    },
+  });
+
+  controller.prepareAssistantResponse({ providerId: provider.id, speak: true });
+  // A sentence at the end of a streamed delta is not safe to split until more
+  // text or a flush arrives.
+  controller.appendAssistantDelta('Let me check the voice pipeline first.');
+  await tick();
+  assert.deepEqual(synthTexts, []);
+
+  controller.flushAssistantSpeech();
+  await waitFor(() => controller.getSnapshot().state === 'speaking');
+  assert.deepEqual(synthTexts, ['Let me check the voice pipeline first.']);
+  assert.equal(plays.length, 1);
+
+  controller.flushAssistantSpeech();
+  await tick();
+  assert.equal(synthTexts.length, 1);
+
+  controller.finishAssistantResponse('completed');
+  playGate.resolve();
+  await waitFor(() => controller.getSnapshot().state === 'idle');
+  controller.dispose();
 });
 
 test('synthesis failures surface an error state without blocking text completion', async () => {

@@ -103,9 +103,9 @@ import { generatedFileInputSchema, type GeneratedFileInput } from './shared/gene
 import {
   VoiceContinuousButton,
   VoicePushToTalkButton,
-  VoiceSessionBar,
   VoiceSpeakToggle,
 } from './components/VoiceControls';
+import { VoiceSessionBar } from './components/VoiceAura';
 import {
   cancelDesktopVoiceRequest,
   synthesizeWithDesktopVoice,
@@ -571,9 +571,15 @@ function App() {
           break;
         case 'agent-step-count':
           store.setAssistantAgentStepCount(event.conversationId, event.assistantMessageId, event.stepCount);
+          voiceController.flushAssistantSpeech();
           break;
         case 'tool-activity':
           store.upsertAssistantToolActivity(event.conversationId, event.assistantMessageId, event.activity);
+          // Speak pre-tool narration immediately so it plays while the tool
+          // runs instead of waiting for the next streamed text.
+          if (event.activity.status === 'running') {
+            voiceController.flushAssistantSpeech();
+          }
           if (event.activity.status !== 'awaiting-approval') {
             setApprovalQueue((queue) =>
               queue.filter(

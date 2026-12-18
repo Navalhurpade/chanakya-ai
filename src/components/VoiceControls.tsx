@@ -1,5 +1,5 @@
 import { AudioLines, Mic, Volume2, VolumeX } from 'lucide-react';
-import { useSyncExternalStore, type CSSProperties } from 'react';
+import { useSyncExternalStore } from 'react';
 import type {
   VoiceController,
   VoiceSnapshot,
@@ -172,106 +172,5 @@ export function VoiceSpeakToggle({
     >
       {enabled && available ? <Volume2 size={16} /> : <VolumeX size={16} />}
     </button>
-  );
-}
-
-export function VoiceSessionBar({
-  controller,
-}: {
-  controller: VoiceController;
-}) {
-  const snapshot = useVoiceSnapshot(controller);
-  const visible =
-    snapshot.state !== 'idle' || snapshot.continuous || Boolean(snapshot.error);
-  if (!visible) return null;
-
-  const waveformActive =
-    snapshot.state === 'listening' ||
-    snapshot.state === 'recording' ||
-    snapshot.state === 'speaking';
-  const showInterrupt =
-    snapshot.state === 'recording' ||
-    snapshot.state === 'transcribing' ||
-    snapshot.state === 'thinking' ||
-    snapshot.state === 'speaking';
-
-  return (
-    <section
-      className={`voice-session-bar state-${snapshot.state}`}
-      aria-live="polite"
-      aria-label="Voice session"
-    >
-      <div className="voice-session-status">
-        <span
-          className={`voice-status-dot ${snapshot.state}`}
-          aria-hidden="true"
-        />
-        <div className="voice-session-copy">
-          <strong>{voiceStateLabel(snapshot.state)}</strong>
-          <span>{voiceStateDetail(snapshot)}</span>
-        </div>
-      </div>
-      <div
-        className={`voice-waveform${waveformActive ? ' active' : ''}`}
-        aria-hidden="true"
-      >
-        {[0, 1, 2, 3, 4].map((bar) => {
-          const height =
-            waveformActive && snapshot.state !== 'speaking'
-              ? Math.max(
-                  4,
-                  Math.round(4 + snapshot.audioLevel * (12 + (bar % 3) * 4.5)),
-                )
-              : 4;
-          return (
-            <span
-              key={bar}
-              style={
-                {
-                  height: `${height}px`,
-                  '--voice-bar-delay': `${bar * 90}ms`,
-                } as CSSProperties
-              }
-            />
-          );
-        })}
-      </div>
-      {snapshot.transcript && (
-        <span className="voice-transcript-preview" title={snapshot.transcript}>
-          “{snapshot.transcript}”
-        </span>
-      )}
-      <div className="voice-session-actions">
-        {showInterrupt && (
-          <button
-            type="button"
-            className="voice-action-button"
-            onClick={() => void controller.interrupt()}
-          >
-            {snapshot.state === 'recording' || snapshot.state === 'transcribing'
-              ? 'Cancel'
-              : 'Interrupt'}
-          </button>
-        )}
-        {snapshot.continuous && (
-          <button
-            type="button"
-            className="voice-action-button stop"
-            onClick={() => void controller.stopSession()}
-          >
-            Stop session
-          </button>
-        )}
-        {snapshot.state === 'error' && (
-          <button
-            type="button"
-            className="voice-action-button"
-            onClick={() => controller.dismissError()}
-          >
-            Dismiss
-          </button>
-        )}
-      </div>
-    </section>
   );
 }
