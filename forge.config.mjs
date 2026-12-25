@@ -17,19 +17,13 @@ const config = {
     asar: {
       unpack: ['**/*.node', '**/*.so', '**/*.dylib', '**/*.dll'],
     },
+    // The Forge Vite plugin normally ignores everything outside `.vite`.
+    // Several production dependencies are kept external by Vite (native and
+    // crawler packages), so they must be copied into the package and pruned
+    // to production dependencies by Electron Packager.
     ignore: (file) => {
       if (!file) return false;
-      return !(
-        file.startsWith('/.vite') ||
-        file === '/node_modules' ||
-        file === '/node_modules/better-sqlite3' ||
-        file.startsWith('/node_modules/better-sqlite3/') ||
-        file === '/node_modules/node-addon-api' ||
-        file.startsWith('/node_modules/node-addon-api/') ||
-        file === '/node_modules/sherpa-onnx-node' ||
-        file.startsWith('/node_modules/sherpa-onnx-node/') ||
-        file.startsWith('/node_modules/sherpa-onnx-')
-      );
+      return !(file.startsWith('/.vite') || file === '/node_modules' || file.startsWith('/node_modules/'));
     },
   },
   rebuildConfig: {
